@@ -111,16 +111,18 @@ def flyaway_position_control(
     env: ManagerBasedRLEnv,
     distance: float = 10.0,
     height_range: tuple[float, float] = (-1.0, 10.0),
+    command_name: str = "position_command",
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
 ) -> torch.Tensor:
     """Flyaway area termination condition.
 
-    Terminates when drone flies outside specified area.
+    Terminates when drone flies outside specified area from target position.
 
     Args:
         env: Environment
-        distance: Maximum horizontal distance (meters)
+        distance: Maximum horizontal distance from target (meters)
         height_range: Allowed height range (meters)
+        command_name: Command name to get target position
         asset_cfg: Asset configuration
 
     Returns:
@@ -129,14 +131,15 @@ def flyaway_position_control(
     # extract the used quantities
     asset: RigidObject = env.scene[asset_cfg.name]
 
-    # get current position (relative to environment origin)
-    current_pos = asset.data.root_pos_w - env.scene.env_origins
+    # get current position and target position
+    current_pos = asset.data.root_pos_w
+    target_pos = env.command_manager.get_term(command_name).command[:, :3]
 
-    # check horizontal distance
-    horizontal_distance = torch.norm(current_pos[:, :2], dim=1)
+    # check horizontal distance from target
+    horizontal_distance = torch.norm(current_pos[:, :2] - target_pos[:, :2], dim=1)
     horizontal_condition = horizontal_distance > distance
 
-    # check height range
+    # check height range (still based on absolute height)
     height_condition = (current_pos[:, 2] < height_range[0]) | (current_pos[:, 2] > height_range[1])
 
     # terminate when any condition is met

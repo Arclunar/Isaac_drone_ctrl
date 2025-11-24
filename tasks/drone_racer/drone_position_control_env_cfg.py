@@ -35,18 +35,14 @@ from assets.five_in_drone import FIVE_IN_DRONE  # isort:skip
 
 @configclass
 class DronePositionControlSceneCfg(InteractiveSceneCfg):
-    """无人机位置控制环境的场景配置。"""
 
-    # 地面
     ground = AssetBaseCfg(
         prim_path="/World/Ground",
         spawn=sim_utils.GroundPlaneCfg(),
     )
 
-    # 机器人
     robot: ArticulationCfg = FIVE_IN_DRONE.replace(prim_path="{ENV_REGEX_NS}/Robot")
 
-    # 传感器
     collision_sensor: ContactSensorCfg = ContactSensorCfg(
         prim_path="{ENV_REGEX_NS}/Robot/.*",
         debug_vis=True
@@ -71,24 +67,22 @@ class DronePositionControlSceneCfg(InteractiveSceneCfg):
 
 @configclass
 class ActionsCfg:
-    """MDP的动作规范。"""
 
     control_action: mdp.ControlActionCfg = mdp.ControlActionCfg(use_motor_model=False)
 
 
 @configclass
 class ObservationsCfg:
-    """MDP的观察规范 - 包含Policy和Critic观察。"""
 
     @configclass
     class PolicyCfg(ObsGroup):
-        """策略组的观察 - 包含必要的yaw控制信息。"""
 
         # 基本状态信息
         lin_vel = ObsTerm(func=mdp.root_lin_vel_b)
         attitude = ObsTerm(func=mdp.root_quat_w)
         ang_vel = ObsTerm(func=mdp.root_ang_vel_b)
         height = ObsTerm(func=mdp.height_above_ground)
+        current_yaw_direction = ObsTerm(func=mdp.current_yaw_direction_w)
 
         # 位置控制特定观察 - 机体系下的目标位置
         target_pos_b = ObsTerm(
@@ -101,7 +95,6 @@ class ObservationsCfg:
             func=mdp.target_yaw_w,
             params={"command_name": "position_command"}
         )
-        current_yaw_direction = ObsTerm(func=mdp.current_yaw_direction_w)
 
         actions = ObsTerm(func=mdp.last_action)
 
@@ -111,25 +104,19 @@ class ObservationsCfg:
 
     @configclass
     class CriticCfg(ObsGroup):
-        """Critic组的观察 - 包含完整的状态信息用于价值评估。"""
 
-        # 世界坐标系位置 - 用于全局定位
         position = ObsTerm(func=mdp.root_pos_w)
-
-        # 姿态信息 - 用于稳定性评估
         attitude = ObsTerm(func=mdp.root_quat_w)
-
-        # 机体速度和角速度
         lin_vel = ObsTerm(func=mdp.root_lin_vel_b)
         ang_vel = ObsTerm(func=mdp.root_ang_vel_b)
+        current_yaw_direction = ObsTerm(func=mdp.current_yaw_direction_w)
+        height = ObsTerm(func=mdp.height_above_ground)
 
-        # 位置控制信息
         target_pos_b = ObsTerm(
             func=mdp.target_distance_vector_b,
             params={"command_name": "position_command"}
         )
 
-        # 世界坐标系下的目标位置 - 用于距离计算
         target_pos_w = ObsTerm(
             func=mdp.target_pos_w,
             params={"command_name": "position_command"}
@@ -140,10 +127,6 @@ class ObservationsCfg:
             func=mdp.target_yaw_w,
             params={"command_name": "position_command"}
         )
-        current_yaw_direction = ObsTerm(func=mdp.current_yaw_direction_w)
-
-        # 当前高度信息
-        height = ObsTerm(func=mdp.height_above_ground)
 
         # 速度大小
         velocity_magnitude = ObsTerm(func=mdp.velocity_magnitude)
@@ -159,9 +142,7 @@ class ObservationsCfg:
 
 @configclass
 class EventCfg:
-    """事件的配置。"""
 
-    # 重置（episode开始时）
     reset_robot = EventTerm(
         func=mdp.reset_root_state_uniform,
         mode="reset",
@@ -185,13 +166,12 @@ class EventCfg:
         },
     )
 
-    # 训练期间的扰动 - 减少频率和强度以便学习
     push_robot = EventTerm(
         func=mdp.apply_external_force_torque,
         mode="interval",
-        interval_range_s=(5.0, 10.0),  # 降低扰动频率
+        interval_range_s=(5.0, 10.0),  
         params={
-            "force_range": (-0.2, 0.2),  # 降低扰动强度
+            "force_range": (-0.2, 0.2),
             "torque_range": (-0.05, 0.05),
         },
     )
@@ -199,19 +179,16 @@ class EventCfg:
 
 @configclass
 class CommandsCfg:
-    """MDP的命令规范。"""
 
     position_command = mdp.PositionControlCommandCfg(
         asset_name="robot",
         target_position_range=(
-            (-3.0, 3.0),  # x 范围
-            (-3.0, 3.0),  # y 范围
-            (0.5, 3.0)    # z 范围
+            (-3.0, 3.0),  # x 
+            (-3.0, 3.0),  # y 
+            (0.5, 3.0)    # z 
         ),
-        resampling_time_range=(5.0, 10.0),  # 每5-10秒生成新目标
+        resampling_time_range=(5.0, 10.0),  
         debug_vis=True,
-        # 对于测试，可以使用固定目标位置：
-        # fixed_target_positions=[0.0, 0.0, 1.0]  # 固定在(0,0,1)位置
     )
 
 
@@ -281,7 +258,7 @@ class RewardsCfg:
     away_from_target_penalty = RewTerm(
         func=mdp.flyaway_position_control,
         weight=-500.0,  # 增加远离目标惩罚
-        params={"distance": 10.0, "height_range": (-1.0, 10.0)}
+        params={"distance": 10.0, "height_range": (-1.0, 10.0), "command_name": "position_command"}
     )
 
     # 单独的yaw对齐奖励 - 鼓励无人机对齐到目标yaw方向
@@ -299,7 +276,7 @@ class RewardsCfg:
         weight=100.0, 
         params={
             "command_name": "position_command",
-            "tolerance": 1.5,  # 切换到指数奖励的距离阈值（米）
+            "tolerance": 5.0,  # 切换到指数奖励的距离阈值（米）
             "progress_scale": 1.0,  # 进步奖励的缩放因子
             "exponential_scale": 3.0  # 指数奖励的增长速度
         }
@@ -310,36 +287,24 @@ class RewardsCfg:
 @configclass
 class TerminationsCfg:
 
-    # 超时终止
     time_out = DoneTerm(func=mdp.time_out, time_out=True)
 
-    # 飞离区域终止
     flyaway = DoneTerm(
         func=mdp.flyaway_position_control,
-        params={"distance": 10.0, "height_range": (-1.0, 10.0)}
+        params={"distance": 1520, "height_range": (-1.0, 12.0), "command_name": "position_command"}
     )
 
-    # 碰撞终止
     collision = DoneTerm(
         func=mdp.illegal_contact,
         params={"sensor_cfg": SceneEntityCfg("collision_sensor"), "threshold": 0.01}
     )
 
-    
-    # 姿态超限终止
-    # orientation_exceeded = DoneTerm(
-    #     func=mdp.orientation_limit_exceeded,
-    #     params={"max_tilt_angle": 1.047}  # 60度
-    # )
-
 
 @configclass
 class DronePositionControlEnvCfg(ManagerBasedRLEnvCfg):
 
-    # 场景设置
     scene: DronePositionControlSceneCfg = DronePositionControlSceneCfg(num_envs=4096, env_spacing=0.0)
 
-    # MDP设置
     observations: ObservationsCfg = ObservationsCfg()
     actions: ActionsCfg = ActionsCfg()
     commands: CommandsCfg = CommandsCfg()
@@ -347,21 +312,16 @@ class DronePositionControlEnvCfg(ManagerBasedRLEnvCfg):
     rewards: RewardsCfg = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
 
-    # 后初始化设置
     def __post_init__(self) -> None:
 
-        # 默认禁用IMU以简化观察空间
         self.scene.imu = None
 
-        # 通用设置
         self.decimation = 4
-        self.episode_length_s = 30.0  # 位置控制需要更长的episode
+        self.episode_length_s = 30.0 
 
-        # 查看器设置
         self.viewer.eye = (-15.0, -15.0, 15.0)
         self.viewer.lookat = (0.0, 0.0, 1.0)
 
-        # 仿真设置
         self.sim.dt = 1 / 400
         self.sim.render_interval = self.decimation
         
@@ -370,10 +330,8 @@ class DronePositionControlEnvCfg(ManagerBasedRLEnvCfg):
 @configclass
 class DronePositionControlEnvCfg_PLAY(ManagerBasedRLEnvCfg):
 
-    # 场景设置
     scene: DronePositionControlSceneCfg = DronePositionControlSceneCfg(num_envs=1, env_spacing=0.0)
 
-    # MDP设置
     observations: ObservationsCfg = ObservationsCfg()
     actions: ActionsCfg = ActionsCfg()
     commands: CommandsCfg = CommandsCfg()
@@ -381,35 +339,25 @@ class DronePositionControlEnvCfg_PLAY(ManagerBasedRLEnvCfg):
     rewards: RewardsCfg = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
 
-    # 后初始化设置
     def __post_init__(self) -> None:
 
-        # 播放模式下禁用IMU
         self.scene.imu = None
 
-        # 播放模式下禁用扰动以便观察
         self.events.push_robot = None
 
-        # 通用设置
         self.decimation = 4
-        self.episode_length_s = 60.0  # 播放模式下更长的episode
+        self.episode_length_s = 60.0 
 
-        # 查看器设置
         self.viewer.eye = (-15.0, -15.0, 15.0)
         self.viewer.lookat = (0.0, 0.0, 1.0)
 
-        # 仿真设置
         self.sim.dt = 1 / 400
         self.sim.render_interval = self.decimation
 
-        # 播放模式下也使用随机命令生成，以便测试不同目标位置
-        # 不设置fixed_target_positions，让系统随机生成
-        # 可以通过修改target_position_range来调整测试范围
         self.commands.position_command.target_position_range = (
-            (-3.0, 3.0),  # x 范围 -3到3米
-            (-3.0, 3.0),  # y 范围 -3到3米
-            (0.5, 3.0)    # z 范围 0.5到3米
+            (-3.0, 3.0),  # x 
+            (-3.0, 3.0),  # y 
+            (0.5, 3.0)    # z 
         )
 
-        # 设置较短的重新采样时间以便更频繁地更新目标
-        self.commands.position_command.resampling_time_range = (3.0, 8.0)  # 每3-8秒更新目标
+        self.commands.position_command.resampling_time_range = (3.0, 8.0) 

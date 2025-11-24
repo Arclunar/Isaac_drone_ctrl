@@ -1,0 +1,7 @@
+**/install/
+**/build/
+**/logs/
+
+**/__pycache__/
+.claude/
+.vscode/
