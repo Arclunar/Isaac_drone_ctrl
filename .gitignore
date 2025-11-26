@@ -1,3 +1,7 @@
+# syncthing
+.stfolder/
+isaac_drone_racer.egg-info/
+
 # C++
 **/cmake-build*/
 **/build*/
@@ -19,7 +23,7 @@
 
 # Python
 .DS_Store
-**/*.egg-info/
+**/*.eg-info/
 **/__pycache__/
 **/.pytest_cache/
 **/*.pyc

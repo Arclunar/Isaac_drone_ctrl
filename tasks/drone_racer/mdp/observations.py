@@ -28,6 +28,14 @@ def root_lin_vel_b(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEnti
     log(env, ["vx", "vy", "vz"], lin_vel)
     return lin_vel
 
+def projected_gravity_b(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
+    """Projected gravity vector in the body frame."""
+    asset: RigidObject = env.scene[asset_cfg.name]
+    # Gravity vector in world frame
+    projected_gravity_b = asset.data.projected_gravity_b
+    log(env, ["gx", "gy", "gz"], projected_gravity_b)
+    return projected_gravity_b
+
 
 def root_ang_vel_b(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
     """Asset root angular velocity in the body frame."""
@@ -328,6 +336,21 @@ def target_distance_vector_b(
 def last_action(env: ManagerBasedRLEnv) -> torch.Tensor:
     """Current action."""
     return env.action_manager.action
+
+
+def action_diff(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Action difference (current action - previous action)."""
+    current_action = env.action_manager.action
+    if hasattr(env.action_manager, 'previous_action'):
+        action_diff = current_action - env.action_manager.previous_action
+    else:
+        # If no previous action stored, return zeros
+        action_diff = torch.zeros_like(current_action)
+        env.action_manager.previous_action = current_action.clone()
+
+    # Store current action for next step
+    env.action_manager.previous_action = current_action.clone()
+    return action_diff
 
 
 def target_pos_w(

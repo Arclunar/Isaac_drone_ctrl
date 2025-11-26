@@ -36,10 +36,10 @@ from assets.five_in_drone import FIVE_IN_DRONE  # isort:skip
 @configclass
 class DronePositionControlSceneCfg(InteractiveSceneCfg):
 
-    ground = AssetBaseCfg(
-        prim_path="/World/Ground",
-        spawn=sim_utils.GroundPlaneCfg(),
-    )
+    # ground = AssetBaseCfg(
+    #     prim_path="/World/Ground",
+    #     spawn=sim_utils.GroundPlaneCfg(),
+    # )
 
     robot: ArticulationCfg = FIVE_IN_DRONE.replace(prim_path="{ENV_REGEX_NS}/Robot")
 
@@ -58,12 +58,6 @@ class DronePositionControlSceneCfg(InteractiveSceneCfg):
         ),
     )
 
-    # 目标位置可视化标记
-    target_marker = AssetBaseCfg(
-        prim_path="/World/TargetMarker",
-        spawn=sim_utils.SphereCfg(radius=0.2),
-    )
-
 
 @configclass
 class ActionsCfg:
@@ -80,6 +74,7 @@ class ObservationsCfg:
         # 基本状态信息
         lin_vel = ObsTerm(func=mdp.root_lin_vel_b)
         attitude = ObsTerm(func=mdp.root_quat_w)
+        projed_gravity_b = ObsTerm(func=mdp.projected_gravity_b)
         ang_vel = ObsTerm(func=mdp.root_ang_vel_b)
         height = ObsTerm(func=mdp.height_above_ground)
         current_yaw_direction = ObsTerm(func=mdp.current_yaw_direction_w)
@@ -97,6 +92,7 @@ class ObservationsCfg:
         )
 
         actions = ObsTerm(func=mdp.last_action)
+        action_diff = ObsTerm(func=mdp.action_diff)
 
         def __post_init__(self) -> None:
             self.enable_corruption = False
@@ -182,12 +178,15 @@ class CommandsCfg:
 
     position_command = mdp.PositionControlCommandCfg(
         asset_name="robot",
+        
+        fixed_target_positions = [0.0, 0.0, 1.5 , 0.0], # x, y ,z , yaw (radians)
+
         target_position_range=(
             (-3.0, 3.0),  # x 
             (-3.0, 3.0),  # y 
             (0.5, 3.0)    # z 
         ),
-        resampling_time_range=(5.0, 10.0),  
+        resampling_time_range=(30.0, 35.0),  
         debug_vis=True,
     )
 
@@ -198,91 +197,66 @@ class RewardsCfg:
     # Progress奖励：鼓励比上一次更接近目标
     # progress_reward = RewTerm(
     #     func=mdp.progress,
-    #     weight=5.0,  # 较高的权重鼓励持续进步
+    #     weight=40.0,  # 较高的权重鼓励持续进步
     #     params={"command_name": "position_command"}
     # )
 
-    # 主要奖励：距离目标越近奖励越高
-    # distance_reward = RewTerm(
-    #     func=mdp.distance_reward,
-    #     weight=40.0,  # 增加权重
-    #     params={"command_name": "position_command"}
+    # progress_reward = RewTerm(
+    #     func=mdp.progress_weighted,
+    #     weight=40.0,  # 较高的权重鼓励持续进步
+    #     params={"command_name": "position_command","approach_weight":1.0,"retreat_penalty":3.0}
     # )
-
-    # 稳定性奖励：倾斜超过阈值时施加惩罚
-    excess_tilt_penalty = RewTerm(
-        func=mdp.excess_tilt_penalty,
-        weight=-10.0,  # 增加稳定性权重
-        params={"max_tilt_degrees": 60.0} 
-    )
 
     # 速度惩罚：鼓励平稳飞行
     # velocity_penalty = RewTerm(
     #     func=mdp.velocity_penalty,
     #     weight=-5,  # 降低惩罚权重
-    #     params={"max_vel": 0.5}
+    #     params={"max_vel": 1.0}
     # )
 
     # 碰撞惩罚
-    collision_penalty = RewTerm(
-        func=mdp.undesired_contacts,
-        weight=-500.0,  # 保持较高的碰撞惩罚
-        params={"sensor_cfg": SceneEntityCfg("collision_sensor"), "threshold": 0.01}
-    )
-
-    # 时间惩罚：鼓励快速完成任务
-    # time_penalty = RewTerm(
-    #     func=mdp.time_penalty,
-    #     weight=-0.1,  # 降低时间惩罚权重
-    #     params={
-    #         "command_name": "position_command",
-    #         "penalty_rate": 0.01,
-    #         "tolerance": 0.2
-    #     }
+    # collision_penalty = RewTerm(
+    #     func=mdp.undesired_contacts,
+    #     weight=-500.0,  # 保持较高的碰撞惩罚
+    #     params={"sensor_cfg": SceneEntityCfg("collision_sensor"), "threshold": 0.01}
     # )
 
-    # 角速度积分惩罚：惩罚累积旋转，鼓励最小化不必要的旋转
-    angular_velocity_integral_penalty = RewTerm(
-        func=mdp.angular_velocity_integral_penalty,
-        weight=-5.0,  # 惩罚权重，可根据需要调整
-        params={}
+    # 动作变化惩罚：减少控制输入的抖动
+    action_change_penalty = RewTerm(
+        func=mdp.action_change_penalty,
+        weight=-0.05,  # 惩罚权重，可根据需要调整
+        params={"squared": True}
     )
 
-    # angular_acceleration_penalty = RewTerm(
-    #     func=mdp.angular_acceleration_penalty,
-    #     weight=-1,  # 惩罚权重，可根据需要调整
-    #     params={}
-    # )
+    # 角速度惩罚：鼓励无人机保持稳定的角速度
+    ang_vel_l2 = RewTerm(func=mdp.ang_vel_l2, weight=-0.05)
 
     # 远离目标惩罚：当远离目标时施加惩罚
     away_from_target_penalty = RewTerm(
         func=mdp.flyaway_position_control,
         weight=-500.0,  # 增加远离目标惩罚
-        params={"distance": 10.0, "height_range": (-1.0, 10.0), "command_name": "position_command"}
+        params={"distance": 10.0, "height_range": (-10.0, 10.0), "command_name": "position_command"}
     )
 
     # 单独的yaw对齐奖励 - 鼓励无人机对齐到目标yaw方向
-    # yaw_alignment_reward = RewTerm(
-    #     func=mdp.yaw_alignment_reward,
-    #     weight=20.0,  # 适中的权重，鼓励yaw对齐但不过度影响其他任务
-    #     params={
-    #         "command_name": "position_command"
-    #     }
-    # )
+    yaw_alignment_reward = RewTerm(
+        func=mdp.yaw_alignment_reward,
+        weight=10.0,  # 适中的权重，鼓励yaw对齐但不过度影响其他任务
+        params={"command_name": "position_command"}
+    )
 
     # 改进的到达目标奖励与yaw奖励相乘
     reach_target_yaw_combined = RewTerm(
         func=mdp.reach_target_yaw_combined_reward,
-        weight=100.0, 
+        weight=5.0,
         params={
             "command_name": "position_command",
             "tolerance": 5.0,  # 切换到指数奖励的距离阈值（米）
             "progress_scale": 1.0,  # 进步奖励的缩放因子
-            "exponential_scale": 3.0  # 指数奖励的增长速度
+            "exponential_scale": 3.0,  # 指数奖励的增长速度
+            "use_yaw_error": False
         }
     )
-
-    
 
 @configclass
 class TerminationsCfg:
@@ -291,7 +265,7 @@ class TerminationsCfg:
 
     flyaway = DoneTerm(
         func=mdp.flyaway_position_control,
-        params={"distance": 1520, "height_range": (-1.0, 12.0), "command_name": "position_command"}
+        params={"distance": 10, "height_range": (-10.0, 12.0), "command_name": "position_command"}
     )
 
     collision = DoneTerm(
@@ -303,7 +277,7 @@ class TerminationsCfg:
 @configclass
 class DronePositionControlEnvCfg(ManagerBasedRLEnvCfg):
 
-    scene: DronePositionControlSceneCfg = DronePositionControlSceneCfg(num_envs=4096, env_spacing=0.0)
+    scene: DronePositionControlSceneCfg = DronePositionControlSceneCfg(num_envs=4096, env_spacing=2.5)
 
     observations: ObservationsCfg = ObservationsCfg()
     actions: ActionsCfg = ActionsCfg()
@@ -317,7 +291,7 @@ class DronePositionControlEnvCfg(ManagerBasedRLEnvCfg):
         self.scene.imu = None
 
         self.decimation = 4
-        self.episode_length_s = 30.0 
+        self.episode_length_s = 15.0 
 
         self.viewer.eye = (-15.0, -15.0, 15.0)
         self.viewer.lookat = (0.0, 0.0, 1.0)
@@ -346,7 +320,7 @@ class DronePositionControlEnvCfg_PLAY(ManagerBasedRLEnvCfg):
         self.events.push_robot = None
 
         self.decimation = 4
-        self.episode_length_s = 60.0 
+        self.episode_length_s = 15.0 
 
         self.viewer.eye = (-15.0, -15.0, 15.0)
         self.viewer.lookat = (0.0, 0.0, 1.0)
@@ -360,4 +334,4 @@ class DronePositionControlEnvCfg_PLAY(ManagerBasedRLEnvCfg):
             (0.5, 3.0)    # z 
         )
 
-        self.commands.position_command.resampling_time_range = (3.0, 8.0) 
+        self.commands.position_command.resampling_time_range = (30.0, 30.0) 

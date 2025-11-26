@@ -264,6 +264,7 @@ class GateTargetingCommandCfg(CommandTermCfg):
     target_visualizer_cfg.markers["frame"].scale = (0.0001, 0.0001, 0.0001)
     drone_visualizer_cfg.markers["frame"].scale = (0.0001, 0.0001, 0.0001)
 
+# ============= position control command generator ============= #
 
 class PositionControlCommand(CommandTerm):
     """Command generator for position control tasks.
@@ -310,12 +311,19 @@ class PositionControlCommand(CommandTerm):
 
         # If fixed target positions are provided in config, use them
         if hasattr(self.cfg, 'fixed_target_positions') and self.cfg.fixed_target_positions is not None:
-            fixed_pos = torch.tensor(self.cfg.fixed_target_positions, dtype=torch.float32, device=self.device)
-            if fixed_pos.dim() == 1:
-                fixed_pos = fixed_pos.unsqueeze(0).expand(self.num_envs, -1)
-            elif fixed_pos.shape[0] == 1:
-                fixed_pos = fixed_pos.expand(self.num_envs, -1)
-            self._target_positions = fixed_pos + env.scene.env_origins
+            fixed_data = torch.tensor(self.cfg.fixed_target_positions, dtype=torch.float32, device=self.device)
+            if fixed_data.dim() == 1:
+                fixed_data = fixed_data.unsqueeze(0).expand(self.num_envs, -1)
+            elif fixed_data.shape[0] == 1:
+                fixed_data = fixed_data.expand(self.num_envs, -1)
+            
+            # Extract position (first 3 dimensions) and yaw (4th dimension)
+            self._target_positions = fixed_data[:, :3] + env.scene.env_origins
+            
+            # Convert yaw angle to unit vector [cos(yaw), sin(yaw)]
+            yaw_angles = fixed_data[:, 3]
+            self._target_yaw_vectors[:, 0] = torch.cos(yaw_angles)
+            self._target_yaw_vectors[:, 1] = torch.sin(yaw_angles)
         else:
             # Initialize with random positions and yaw vectors
             self._resample_command(self.env_ids)
@@ -511,9 +519,9 @@ class PositionControlCommandCfg(CommandTermCfg):
     """Range for random target position generation as ((x_min, x_max), (y_min, y_max), (z_min, z_max))."""
 
     fixed_target_positions: list[float] | None = None
-    """Fixed target position(s) to use instead of random generation.
-    Can be a single position [x, y, z] or multiple positions [[x1, y1, z1], [x2, y2, z2], ...].
-    If None, random positions are generated."""
+    """Fixed target position(s) and yaw to use instead of random generation.
+    Can be a single target [x, y, z, yaw] or multiple targets [[x1, y1, z1, yaw1], [x2, y2, z2, yaw2], ...].
+    The yaw angle is in radians. If None, random positions and yaw are generated."""
 
     resampling_time_range: tuple[float, float] = (5.0, 10.0)
     """Time range for resampling commands in seconds. Not used in this implementation."""

@@ -91,6 +91,53 @@ def progress(
     return progress
 
 
+def progress_weighted(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    approach_weight: float = 1.0,
+    retreat_penalty: float = 2.0,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Weighted progress reward with different weights for approaching and retreating.
+
+    Provides asymmetric rewards for moving towards vs away from target:
+    - Approaching target: reward = approach_weight * distance_reduction
+    - Retreating from target: penalty = retreat_penalty * distance_increase
+
+    Args:
+        env: Environment
+        command_name: Command name to get target position
+        approach_weight: Weight for approaching target (positive reward)
+        retreat_penalty: Weight for retreating from target (negative penalty)
+        asset_cfg: Asset configuration
+
+    Returns:
+        Weighted progress reward (positive for approaching, negative for retreating)
+    """
+    # extract the used quantities (to enable type-hinting)
+    asset: RigidObject = env.scene[asset_cfg.name]
+
+    target_pos = env.command_manager.get_term(command_name).command[:, :3]
+    previous_pos = env.command_manager.get_term(command_name).previous_pos
+    current_pos = asset.data.root_pos_w
+
+    prev_distance = torch.norm(previous_pos - target_pos, dim=1)
+    current_distance = torch.norm(current_pos - target_pos, dim=1)
+
+    # Calculate raw progress (positive = approaching, negative = retreating)
+    raw_progress = prev_distance - current_distance
+
+    # Apply different weights based on direction
+    # Use torch.where to apply different weights for positive vs negative progress
+    weighted_progress = torch.where(
+        raw_progress >= 0,  # Approaching target
+        approach_weight * raw_progress,  # Positive reward
+        retreat_penalty * raw_progress    # Negative penalty (retreat_penalty > 0 makes it more negative)
+    )
+
+    return weighted_progress
+
+
 def gate_passed(
     env: ManagerBasedRLEnv,
     command_name: str | None = None,
@@ -259,25 +306,37 @@ def velocity_penalty(
     return penalty
 
 
-def action_penalty(
+
+def action_change_penalty(
     env: ManagerBasedRLEnv,
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+    squared: bool = False,
 ) -> torch.Tensor:
-    """Action penalty function. Penalizes excessive control inputs.
+    """Action change penalty to reduce jittering and encourage smooth control.
+
+    Penalizes large changes between consecutive actions to reduce oscillations
+    and encourage smoother control inputs.
 
     Args:
         env: Environment
-        asset_cfg: Asset configuration
+        weight: Weight factor for the penalty (default: 1.0)
 
     Returns:
-        L2 norm of actions as penalty
+        Penalty based on the L2 norm of action changes
     """
-    # get current action
-    actions = env.action_manager.action
+    current_action = env.action_manager.action
+    if hasattr(env.action_manager, 'previous_action'):
+        action_change = current_action - env.action_manager.previous_action
+        if squared:
+            penalty = torch.sum(action_change ** 2, dim=1)
+        else:
+            penalty = torch.norm(action_change, dim=1)
+    else:
+        # If no previous action stored, return zero penalty
+        penalty = torch.zeros(current_action.shape[0], device=current_action.device)
+        env.action_manager.previous_action = current_action.clone()
 
-    # calculate L2 norm
-    penalty = torch.norm(actions, dim=1)
-
+    # Store current action for next step
+    env.action_manager.previous_action = current_action.clone()
     return penalty
 
 
@@ -330,122 +389,6 @@ def excess_tilt_penalty(
     penalty = excess_tilt * excess_tilt
 
     return penalty
-
-
-def stability_reward_original(
-    env: ManagerBasedRLEnv,
-    max_tilt: float = 0.2,  # radians
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-) -> torch.Tensor:
-    """Original stability reward that encourages stable orientation.
-
-    Args:
-        env: Environment
-        max_ang_vel: Maximum angular velocity (rad/s)
-        max_tilt: Maximum tilt angle (radians)
-        asset_cfg: Asset configuration
-
-    Returns:
-        Stability score in range [0, 1]
-    """
-    # extract the used quantities
-    asset: RigidObject = env.scene[asset_cfg.name]
-
-    # get orientation quaternion
-    quat = asset.data.root_quat_w
-
-    # calculate tilt angle (from gravity vector)
-    # assume gravity vector is (0, 0, -1)
-    gravity_world = torch.tensor([0.0, 0.0, -1.0], device=quat.device).unsqueeze(0).expand(quat.shape[0], -1)
-    gravity_body = math_utils.quat_rotate(math_utils.quat_inv(quat), gravity_world)
-    tilt_angle = torch.acos(torch.clamp(gravity_body[:, 2], -1.0, 1.0))
-
-    # calculate stability scores
-    tilt_score = torch.clamp(1.0 - tilt_angle / max_tilt, 0.0, 1.0)
-
-    # combined stability score
-    stability_score = tilt_score
-
-    return stability_score
-
-
-def time_penalty(
-    env: ManagerBasedRLEnv,
-    command_name: str,
-    penalty_rate: float = 0.01,
-    tolerance: float = 0.3,
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-) -> torch.Tensor:
-    """Time penalty for not reaching target. Penalizes each timestep before goal is reached.
-
-    This function applies a constant penalty per timestep when the drone has not yet
-    reached the target position. Once within tolerance, no penalty is applied.
-
-    Args:
-        env: Environment
-        command_name: Command name to get target position
-        penalty_rate: Penalty value per timestep (default: 0.01)
-        tolerance: Distance tolerance to consider target reached (meters, default: 0.3)
-        asset_cfg: Asset configuration
-
-    Returns:
-        Penalty value: penalty_rate when not at target, 0.0 when at target
-    """
-    # extract the used quantities
-    asset: RigidObject = env.scene[asset_cfg.name]
-
-    # get target position and current position
-    target_pos = env.command_manager.get_term(command_name).command[:, :3]
-    current_pos = asset.data.root_pos_w
-
-    # calculate position distance
-    pos_distance = torch.norm(current_pos - target_pos, dim=1)
-
-    # check if within tolerance (goal reached)
-    at_target = pos_distance < tolerance
-
-    # apply penalty when NOT at target
-    # penalty is 0 when at target, penalty_rate otherwise
-    penalty = torch.where(at_target, torch.zeros_like(pos_distance), torch.full_like(pos_distance, penalty_rate))
-
-    return penalty
-
-
-def angular_velocity_integral_penalty(
-    env: ManagerBasedRLEnv,
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-) -> torch.Tensor:
-    """Penalty based on angular velocity integrated over time.
-    
-    This penalizes accumulated rotation, encouraging the drone to minimize
-    unnecessary spinning and maintain stable orientation throughout the flight.
-    The penalty accounts for the time step (dt) and decimation to properly
-    integrate angular velocity over actual time.
-
-    Args:
-        env: Environment
-        asset_cfg: Asset configuration
-
-    Returns:
-        Penalty value based on integrated angular velocity magnitude
-    """
-    # extract the used quantities
-    asset: RigidObject = env.scene[asset_cfg.name]
-
-    # get current angular velocity (in body frame, rad/s)
-    ang_vel = asset.data.root_ang_vel_b
-    
-    # calculate magnitude of angular velocity
-    ang_vel_magnitude = torch.norm(ang_vel, dim=1)
-    
-    # integrate over timestep: multiply by dt and decimation
-    # This gives the actual rotation angle in this step (radians)
-    dt = env.cfg.sim.dt * env.cfg.decimation
-    integrated_rotation = ang_vel_magnitude * dt
-    
-    # return the integrated rotation as penalty
-    return integrated_rotation
-
 
 def angular_acceleration_penalty(
     env: ManagerBasedRLEnv,
@@ -542,9 +485,12 @@ def yaw_alignment_reward(
     # When dot_product = 1 (perfectly aligned): reward = 1
     # When dot_product = -1 (opposite): reward = 0
     # When dot_product = 0 (perpendicular): reward = 0.5
-    normalized_reward = (yaw_alignment + 1.0) * 0.5
+    # normalized_reward = (yaw_alignment + 1.0) * 0.5
 
-    return normalized_reward
+    # cube the value
+    cubic_value = yaw_alignment * yaw_alignment * yaw_alignment
+
+    return cubic_value
 
 
 def reach_target_yaw_combined_reward(
@@ -553,6 +499,7 @@ def reach_target_yaw_combined_reward(
     tolerance: float = 1.5,
     progress_scale: float = 1.0,
     exponential_scale: float = 3.0,
+    use_yaw_error: bool = False,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
 ) -> torch.Tensor:
     """Combined reward that multiplies reach_target reward with simple yaw alignment reward.
@@ -608,7 +555,10 @@ def reach_target_yaw_combined_reward(
     yaw_reward = yaw_alignment_reward(env, command_name, asset_cfg)
 
     # Combine rewards multiplicatively
-    combined_reward = reach_target_reward * yaw_reward
+    if use_yaw_error:
+        combined_reward = reach_target_reward * yaw_reward
+    else:
+        combined_reward = reach_target_reward
 
     return combined_reward
 
@@ -639,6 +589,43 @@ def yaw_error_penalty(
     return yaw_penalty
 
 
+def position_error_penalty(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    max_distance: float = 1.0,
+    exponential: bool = True,
+) -> torch.Tensor:
+    """Penalty based on distance from target position.
+
+    Args:
+        env: Environment
+        command_name: Command name for target position
+        max_distance: Maximum distance for linear penalty scaling
+        exponential: Whether to use exponential scaling for penalty
+
+    Returns:
+        Penalty value (higher when farther from target)
+    """
+    # extract the used quantities
+    asset: RigidObject = env.scene[SceneEntityCfg("robot").name]
+
+    # get target position and current position
+    target_pos = env.command_manager.get_term(command_name).command[:, :3]
+    current_pos = asset.data.root_pos_w
+
+    # calculate distance
+    distance = torch.norm(current_pos - target_pos, dim=1)
+
+    if exponential:
+        # Exponential penalty that grows with distance
+        penalty = torch.exp(distance / max_distance) - 1.0
+    else:
+        # Linear penalty scaled by max_distance
+        penalty = distance / max_distance
+
+    return penalty
+
+
 def position_yaw_success_reward(
     env: ManagerBasedRLEnv,
     command_name: str,
@@ -646,7 +633,6 @@ def position_yaw_success_reward(
     yaw_tolerance: float = 0.9,  # normalized threshold [0, 1], where 1 = perfect alignment
     zero_vel_tolerance: float = 0.1,
     min_time: float = 3.0,
-    reward_value: float = 100.0,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
 ) -> torch.Tensor:
     """Reward for successfully reaching target position and yaw alignment.
@@ -685,20 +671,9 @@ def position_yaw_success_reward(
     # calculate velocity magnitude
     vel_magnitude = torch.norm(current_vel, dim=1)
 
-    # target_yaw_vec is already computed as unit vector in horizontal plane
-
-    # extract current yaw from quaternion and convert to unit vector
-    qw, qx, qy, qz = current_quat[:, 0], current_quat[:, 1], current_quat[:, 2], current_quat[:, 3]
-    current_yaw = torch.atan2(2 * (qw * qy + qx * qz), 1 - 2 * (qy * qy + qz * qz))
-
-    # Convert current yaw to unit vector in horizontal plane (x-axis projection)
-    cos_current = torch.cos(current_yaw)
-    sin_current = torch.sin(current_yaw)
-    current_yaw_vec = torch.stack([cos_current, sin_current], dim=-1)
-
-    # Calculate dot product as alignment measure and normalize to [0, 1]
-    yaw_alignment = torch.sum(target_yaw_vec * current_yaw_vec, dim=-1)
-    normalized_alignment = (yaw_alignment + 1.0) * 0.5  # Convert from [-1,1] to [0,1]
+    # calculate yaw alignment
+    yaw_align_value = yaw_alignment_reward(env, command_name, asset_cfg)
+    normalized_alignment = (yaw_align_value + 1.0) * 0.5
 
     # check conditions
     pos_condition = pos_distance < position_tolerance
@@ -731,11 +706,83 @@ def position_yaw_success_reward(
 
     # give reward only once per episode when success is first achieved
     reward = torch.where(success & ~env.position_yaw_success_given,
-                        torch.full_like(success, reward_value, dtype=torch.float32),
+                        torch.ones_like(success, dtype=torch.float32),
                         torch.zeros_like(success, dtype=torch.float32))
 
     # mark that reward has been given
     env.position_yaw_success_given = env.position_yaw_success_given | success
 
     return reward
+
+
+def stable_hovering_reward(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    distance_threshold: float = 1.0,
+    use_yaw_alignment: bool = True,
+    yaw_weight: float = 1.0,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """稳定悬停奖励：在目标附近时给予基于距离、角速度和yaw对齐的综合奖励。
+
+    当无人机接近目标位置时，此奖励函数会：
+    1. 计算与目标的距离（距离越小奖励越高）
+    2. 计算角速度大小（角速度越小奖励越高）
+    3. 计算yaw对齐程度（朝向越正确奖励越高）
+    4. 在目标附近时（distance < distance_threshold），给予更高的综合奖励
+
+    Args:
+        env: 环境
+        command_name: 指令名称，用于获取目标位置和yaw
+        distance_threshold: 距离阈值（米），小于此值时启用高奖励模式
+        reward_factor: 奖励缩放因子
+        use_yaw_alignment: 是否使用yaw对齐奖励
+        yaw_weight: yaw对齐奖励的权重
+        asset_cfg: 资产配置
+
+    Returns:
+        稳定悬停奖励值（包含yaw对齐）
+    """
+    # 提取所需量
+    asset: RigidObject = env.scene[asset_cfg.name]
+
+    # 获取目标位置
+    target_pos = env.command_manager.get_term(command_name).command[:, :3]
+
+    # 获取当前状态
+    current_pos = asset.data.root_pos_w
+    current_ang_vel = asset.data.root_ang_vel_b
+
+    # 计算距离和角速度
+    position_distance = torch.norm(current_pos - target_pos, dim=1)
+    angular_vel_magnitude = torch.norm(current_ang_vel, dim=1)
+
+    # 基础奖励：距离越近奖励越高
+    distance_reward = torch.exp(-position_distance)
+
+    # 稳定性奖励：角速度越小奖励越高
+    stability_reward = torch.exp(-angular_vel_magnitude)
+
+    # 计算yaw对齐奖励（如果启用）
+    if use_yaw_alignment:
+        yaw_reward = yaw_alignment_reward(env, command_name, asset_cfg)
+        # 将yaw奖励从[-1,1]范围映射到[0,1]范围，作为乘法因子
+        # yaw_reward已经是立方值，范围仍在[-1,1]
+        yaw_alignment_factor = (yaw_reward + 1.0) * 0.5  # 映射到[0,1]
+        # 应用权重，确保因子不会为0（避免完全消除其他奖励）
+        yaw_alignment_factor = yaw_weight * yaw_alignment_factor + (1.0 - yaw_weight)
+    else:
+        yaw_alignment_factor = 1.0  # 不使用yaw对齐时因子为1
+
+    # 判断是否在目标附近
+    near_target = position_distance < distance_threshold
+
+    # 在目标附近时，给予包含yaw对齐的高奖励
+    combined_reward = torch.where(
+        near_target,
+        distance_reward * stability_reward * yaw_alignment_factor,  # 目标附近：包含yaw的高奖励
+        distance_reward * 0.0  # 远离目标：低奖励，主要鼓励接近目标
+    )
+
+    return combined_reward
 

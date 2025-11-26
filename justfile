@@ -24,6 +24,11 @@ train-posctrl:
     @echo "🚁 开始训练标准位置控制环境..."
     python scripts/rl/train.py --task Isaac-Drone-Position-Control-v0 --headless --num_envs 4096
 
+train-posctrl-gui num_envs="512":
+    @echo "🚁 开始训练标准位置控制环境（GUI模式）..."
+    python scripts/rl/train.py --task Isaac-Drone-Position-Control-v0 --num_envs {{num_envs}}
+
+
 # 测试标准位置控制环境
 play-posctrl:
     @echo "🎯 测试标准位置控制环境..."
@@ -274,10 +279,107 @@ tr:
     python scripts/rl/train.py --task Isaac-Drone-Position-Control-Randomized-v0 --num_envs 64 --max_iterations 1000
 
 # =============================================================================
-# Tensorboard 可视化
+# Tensorboard 可视化和监控
 # =============================================================================
 
-# 启动tensorboard查看训练日志
+# 自动监控最新训练日志
+tb:
+    @echo "📊 自动监控最新训练日志..."
+    python tb_monitor.py
+
+# 监控最新日志（自定义端口）
+tb-port port="6006":
+    @echo "📊 监控最新训练日志 (端口: {{port}})..."
+    python tb_monitor.py --port {{port}}
+
+# 监控指定日志目录
+tb-dir logdir:
+    @echo "📊 监控指定日志目录: {{logdir}}..."
+    python tb_monitor.py --logdir {{logdir}}
+
+# 列出所有可用日志目录
+tb-list:
+    @echo "📋 列出所有可用日志目录..."
+    python tb_monitor.py --list
+
+# 监控无人机竞速训练日志
+tb-racer:
+    @echo "🏁 监控无人机竞速训练日志..."
+    python tb_monitor.py --pattern "**/drone_racer/*"
+
+# 监控位置控制训练日志
+tb-posctrl:
+    @echo "🎯 监控位置控制训练日志..."
+    python tb_monitor.py --pattern "**/drone_position_control/*"
+
+# 远程访问tensorboard（0.0.0.0）
+tb-remote port="6006":
+    @echo "🌐 启动远程tensorboard (端口: {{port}})..."
+    python tb_monitor.py --host 0.0.0.0 --port {{port}}
+
+# 预览将要删除的日志目录
+tb-cleanup-dry-run:
+    @echo "🔍 预览将要删除的日志目录..."
+    python tb_monitor.py --cleanup-dry-run
+
+# 清理旧日志（保留最新的）
+tb-cleanup:
+    @echo "🧹 清理旧日志目录（保留最新的）..."
+    python tb_monitor.py --cleanup
+
+# 强制清理旧日志（跳过确认）
+tb-cleanup-force:
+    @echo "🗑️ 强制清理旧日志目录（跳过确认）..."
+    python tb_monitor.py --cleanup --force
+
+# 清理时保留最新N个日志
+tb-cleanup-keep count="1":
+    @echo "🧹 清理旧日志目录（保留最新的 {{count}} 个）..."
+    python tb_monitor.py --cleanup --keep {{count}}
+
+# 清理竞速训练日志
+tb-cleanup-racer:
+    @echo "🏁 清理竞速训练旧日志..."
+    python tb_monitor.py --cleanup --pattern "**/drone_racer/*"
+
+# 清理位置控制训练日志
+tb-cleanup-posctrl:
+    @echo "🎯 清理位置控制训练旧日志..."
+    python tb_monitor.py --cleanup --pattern "**/drone_position_control/*"
+
+# 清理所有训练日志
+tb-cleanup-all:
+    @echo "🗂️ 清理所有训练旧日志..."
+    python tb_monitor.py --cleanup --pattern "**/*_ppo_torch"
+
+# 完全清空所有日志目录
+tb-clean-all:
+    @echo "🗑️ 完全清空所有日志目录..."
+    rm -rf logs/*/
+    @echo "✅ 所有日志目录已清空！"
+
+# 清空指定类型的日志
+tb-clean-racer:
+    @echo "🏁 清空竞速训练日志..."
+    rm -rf logs/**/drone_racer/*/
+    @echo "✅ 竞速训练日志已清空！"
+
+# 清空位置控制日志
+tb-clean-posctrl:
+    @echo "🎯 清空位置控制训练日志..."
+    rm -rf logs/**/drone_position_control/*/
+    @echo "✅ 位置控制训练日志已清空！"
+
+# 查看日志目录大小
+tb-size:
+    @echo "📊 查看日志目录大小..."
+    @echo "logs目录大小:"
+    du -sh logs/ 2>/dev/null || echo "logs目录不存在"
+    @echo ""
+    @echo "各子目录大小:"
+    du -sh logs/*/* 2>/dev/null || echo "没有日志子目录"
+
+# 原有tensorboard命令（保持兼容性）
 tensorboard:
     @echo "📊 启动tensorboard查看训练日志..."
-    ./run_tensorboard.sh
+    python tb_monitor.py

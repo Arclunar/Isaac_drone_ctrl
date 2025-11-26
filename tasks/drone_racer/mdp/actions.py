@@ -33,19 +33,26 @@ class ControlAction(ActionTerm):
     """The configuration of the action term."""
 
     def __init__(self, cfg: ControlActionCfg, env: ManagerBasedRLEnv) -> None:
+        # 初始化父类
         super().__init__(cfg, env)
 
+        # 保存配置
         self.cfg = cfg
 
+        # 获取机器人实体和机体ID
         self._robot: Articulation = env.scene[self.cfg.asset_name]
         self._body_id = self._robot.find_bodies("body")[0]
 
-        self._elapsed_time = torch.zeros(self.num_envs, 1, device=self.device)
-        self._raw_actions = torch.zeros(self.num_envs, 4, device=self.device)
-        self._processed_actions = torch.zeros(self.num_envs, 4, device=self.device)
-        self._thrust = torch.zeros(self.num_envs, 1, 3, device=self.device)
-        self._moment = torch.zeros(self.num_envs, 1, 3, device=self.device)
 
+
+        # 初始化各种张量变量
+        self._elapsed_time = torch.zeros(self.num_envs, 1, device=self.device)  # 经过的时间
+        self._raw_actions = torch.zeros(self.num_envs, 4, device=self.device)  # 原始动作
+        self._processed_actions = torch.zeros(self.num_envs, 4, device=self.device)  # 处理后的动作
+        self._thrust = torch.zeros(self.num_envs, 1, 3, device=self.device)  # 推力
+        self._moment = torch.zeros(self.num_envs, 1, 3, device=self.device)  # 力矩
+
+        # 初始化分配器和电机模型
         self._allocation = Allocation(
             num_envs=self.num_envs,
             arm_length=self.cfg.arm_length,
@@ -65,6 +72,7 @@ class ControlAction(ActionTerm):
             device=self.device,
             dtype=self._raw_actions.dtype,
         )
+        # 设置控制模式
         self._control_mode = self.cfg.control_mode.lower()
         max_motor_thrust = self.cfg.thrust_coef * (self.cfg.omega_max**2)
         self._max_motor_thrust = torch.tensor(max_motor_thrust, dtype=self._raw_actions.dtype, device=self.device)
@@ -73,6 +81,7 @@ class ControlAction(ActionTerm):
         self._max_body_rate = torch.tensor(
             self.cfg.max_body_rate, dtype=self._raw_actions.dtype, device=self.device
         ).view(1, 3)
+        # 初始化机体角速度控制器
         self._body_rate_controller: BodyRateController | None = None
         if self._control_mode == "body_rate":
             self._body_rate_controller = BodyRateController(
@@ -85,6 +94,7 @@ class ControlAction(ActionTerm):
             )
         elif self._control_mode != "motor":
             raise ValueError(f"Unsupported control_mode '{self.cfg.control_mode}'.")
+        # 设置油门限制
         self._throttle_min = float(self.cfg.throttle_limits[0])
         self._throttle_max = float(self.cfg.throttle_limits[1])
 
@@ -115,10 +125,13 @@ class ControlAction(ActionTerm):
 
     def process_actions(self, actions: torch.Tensor):
 
+        # 保存原始动作并限制在[-1.0, 1.0]范围内
         self._raw_actions[:] = actions
         clamped = self._raw_actions.clamp_(-1.0, 1.0)
 
+        # 根据控制模式处理动作
         if self._control_mode == "motor":
+            # 直接映射到电机转速
             mapped = (clamped + 1.0) / 2.0
             omega_ref = self.cfg.omega_max * mapped
         else:
@@ -143,10 +156,12 @@ class ControlAction(ActionTerm):
         omega_real = self._motor.compute(omega_ref)
         self._processed_actions = self._allocation.compute(omega_real)
 
+        # 记录调试信息
         log(self._env, ["a1", "a2", "a3", "a4"], self._raw_actions)
         log(self._env, ["w1", "w2", "w3", "w4"], omega_real)
 
     def apply_actions(self):
+        # 应用处理后的动作到机器人
         self._thrust[:, 0, 2] = self._processed_actions[:, 0]
         self._moment[:, 0, :] = self._processed_actions[:, 1:]
         self._robot.set_external_force_and_torque(self._thrust, self._moment, body_ids=self._body_id)
@@ -155,6 +170,7 @@ class ControlAction(ActionTerm):
         log(self._env, ["time"], self._elapsed_time)
 
     def reset(self, env_ids):
+        # 重置指定环境ID的状态
         if env_ids is None or len(env_ids) == self.num_envs:
             env_ids = self._robot._ALL_INDICES
 

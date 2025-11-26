@@ -35,7 +35,7 @@ gym.register(
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     disable_env_checker=True,
     kwargs={
-        "env_cfg_entry_point": f"{__name__}.drone_position_control_env_cfg:DronePositionControlEnvCfg",
+        "env_cfg_entry_point": f"{__name__}.drone_pos_ctrl_env_cfg:DronePositionControlEnvCfg",
         "skrl_cfg_entry_point": f"{agents.__name__}:skrl_hover_cfg.yaml",
     },
 )
@@ -45,7 +45,7 @@ gym.register(
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     disable_env_checker=True,
     kwargs={
-        "env_cfg_entry_point": f"{__name__}.drone_position_control_env_cfg:DronePositionControlEnvCfg_PLAY",
+        "env_cfg_entry_point": f"{__name__}.drone_pos_ctrl_env_cfg:DronePositionControlEnvCfg_PLAY",
         "skrl_cfg_entry_point": f"{agents.__name__}:skrl_hover_cfg.yaml",
     },
 )

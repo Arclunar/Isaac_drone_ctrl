@@ -139,8 +139,8 @@ def flyaway_position_control(
     horizontal_distance = torch.norm(current_pos[:, :2] - target_pos[:, :2], dim=1)
     horizontal_condition = horizontal_distance > distance
 
-    # check height range (still based on absolute height)
-    height_condition = (current_pos[:, 2] < height_range[0]) | (current_pos[:, 2] > height_range[1])
+    # check height range from target
+    height_condition = (current_pos[:, 2] - target_pos[:, 2] < height_range[0]) | (current_pos[:, 2] - target_pos[:, 2] > height_range[1])
 
     # terminate when any condition is met
     flyaway = horizontal_condition | height_condition
