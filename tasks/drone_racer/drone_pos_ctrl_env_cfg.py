@@ -179,14 +179,14 @@ class CommandsCfg:
     position_command = mdp.PositionControlCommandCfg(
         asset_name="robot",
         
-        fixed_target_positions = [0.0, 0.0, 1.5 , 0.0], # x, y ,z , yaw (radians)
+        # fixed_target_positions = [0.0, 0.0, 1.5 , 0.0], # x, y ,z , yaw (radians)
 
         target_position_range=(
             (-3.0, 3.0),  # x 
             (-3.0, 3.0),  # y 
             (0.5, 3.0)    # z 
         ),
-        resampling_time_range=(30.0, 35.0),  
+        resampling_time_range=(15.0, 16.0),  
         debug_vis=True,
     )
 
@@ -222,11 +222,11 @@ class RewardsCfg:
     # )
 
     # 动作变化惩罚：减少控制输入的抖动
-    action_change_penalty = RewTerm(
-        func=mdp.action_change_penalty,
-        weight=-0.05,  # 惩罚权重，可根据需要调整
-        params={"squared": True}
-    )
+    # action_change_penalty = RewTerm(
+    #     func=mdp.action_change_penalty,
+    #     weight=-0.05,  # 惩罚权重，可根据需要调整
+    #     params={"squared": True}
+    # )
 
     # 角速度惩罚：鼓励无人机保持稳定的角速度
     ang_vel_l2 = RewTerm(func=mdp.ang_vel_l2, weight=-0.05)
@@ -234,7 +234,7 @@ class RewardsCfg:
     # 远离目标惩罚：当远离目标时施加惩罚
     away_from_target_penalty = RewTerm(
         func=mdp.flyaway_position_control,
-        weight=-500.0,  # 增加远离目标惩罚
+        weight=-50.0,  # 增加远离目标惩罚
         params={"distance": 10.0, "height_range": (-10.0, 10.0), "command_name": "position_command"}
     )
 
@@ -265,13 +265,13 @@ class TerminationsCfg:
 
     flyaway = DoneTerm(
         func=mdp.flyaway_position_control,
-        params={"distance": 10, "height_range": (-10.0, 12.0), "command_name": "position_command"}
+        params={"distance": 12, "height_range": (-10.0, 12.0), "command_name": "position_command"}
     )
 
-    collision = DoneTerm(
-        func=mdp.illegal_contact,
-        params={"sensor_cfg": SceneEntityCfg("collision_sensor"), "threshold": 0.01}
-    )
+    # collision = DoneTerm(
+    #     func=mdp.illegal_contact,
+    #     params={"sensor_cfg": SceneEntityCfg("collision_sensor"), "threshold": 0.01}
+    # )
 
 
 @configclass
@@ -291,7 +291,7 @@ class DronePositionControlEnvCfg(ManagerBasedRLEnvCfg):
         self.scene.imu = None
 
         self.decimation = 4
-        self.episode_length_s = 15.0 
+        self.episode_length_s = 60.0 
 
         self.viewer.eye = (-15.0, -15.0, 15.0)
         self.viewer.lookat = (0.0, 0.0, 1.0)
@@ -304,7 +304,7 @@ class DronePositionControlEnvCfg(ManagerBasedRLEnvCfg):
 @configclass
 class DronePositionControlEnvCfg_PLAY(ManagerBasedRLEnvCfg):
 
-    scene: DronePositionControlSceneCfg = DronePositionControlSceneCfg(num_envs=1, env_spacing=0.0)
+    scene: DronePositionControlSceneCfg = DronePositionControlSceneCfg(num_envs=1, env_spacing=2.5)
 
     observations: ObservationsCfg = ObservationsCfg()
     actions: ActionsCfg = ActionsCfg()

@@ -488,9 +488,12 @@ def yaw_alignment_reward(
     # normalized_reward = (yaw_alignment + 1.0) * 0.5
 
     # cube the value
-    cubic_value = yaw_alignment * yaw_alignment * yaw_alignment
+    # cubic_value = yaw_alignment * yaw_alignment * yaw_alignment
 
-    return cubic_value
+    # square the value but keep the sign
+    squared_value = yaw_alignment * torch.abs(yaw_alignment)
+
+    return squared_value
 
 
 def reach_target_yaw_combined_reward(
