@@ -73,10 +73,8 @@ class ObservationsCfg:
 
         # 基本状态信息
         lin_vel = ObsTerm(func=mdp.root_lin_vel_b)
-        attitude = ObsTerm(func=mdp.root_quat_w)
         projed_gravity_b = ObsTerm(func=mdp.projected_gravity_b)
         ang_vel = ObsTerm(func=mdp.root_ang_vel_b)
-        height = ObsTerm(func=mdp.height_above_ground)
         current_yaw_direction = ObsTerm(func=mdp.current_yaw_direction_w)
 
         # 位置控制特定观察 - 机体系下的目标位置
@@ -92,7 +90,8 @@ class ObservationsCfg:
         )
 
         actions = ObsTerm(func=mdp.last_action)
-        action_diff = ObsTerm(func=mdp.action_diff)
+        # attitude = ObsTerm(func=mdp.root_quat_w)
+        # height = ObsTerm(func=mdp.height_above_ground)
 
         def __post_init__(self) -> None:
             self.enable_corruption = False
