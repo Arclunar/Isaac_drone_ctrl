@@ -7,6 +7,7 @@ set shell := ['bash', '-ic']
 # 标准位置控制环境
 # =============================================================================
 
+
 python:
     @echo "🔍 正在使用的Python解释器路径："
     python
@@ -22,22 +23,22 @@ whichpython3:
 # 训练标准位置控制环境（生产配置）
 train-posctrl:
     @echo "🚁 开始训练标准位置控制环境..."
-    python scripts/rl/train.py --task Isaac-Drone-Position-Control-v0 --headless --num_envs 4096
+    python {{justfile_directory()}}/scripts/rsl_rl/train.py --task Isaac-Drone-Position-Control-v0 --headless --num_envs 4096
 
 train-posctrl-gui num_envs="512":
     @echo "🚁 开始训练标准位置控制环境（GUI模式）..."
-    python scripts/rl/train.py --task Isaac-Drone-Position-Control-v0 --num_envs {{num_envs}}
+    python {{justfile_directory()}}/scripts/rsl_rl/train.py --task Isaac-Drone-Position-Control-v0 --num_envs {{num_envs}}
 
 
 # 测试标准位置控制环境
 play-posctrl:
     @echo "🎯 测试标准位置控制环境..."
-    python scripts/rl/play.py --task Isaac-Drone-Position-Control-Play-v0 --num_envs 10
+    python {{justfile_directory()}}/scripts/rsl_rl/play.py --task Isaac-Drone-Position-Control-Play-v0 --num_envs 10
 
 # 调试模式训练标准环境
 train-posctrl-debug:
     @echo "🔧 调试模式训练标准位置控制环境..."
-    python scripts/rl/train.py --task Isaac-Drone-Position-Control-v0 --num_envs 64 --max_iterations 1000
+    python {{justfile_directory()}}/scripts/rsl_rl/train.py --task Isaac-Drone-Position-Control-v0 --num_envs 64 --max_iterations 1000
 
 # =============================================================================
 # 域随机化位置控制环境
@@ -46,17 +47,17 @@ train-posctrl-debug:
 # 训练域随机化位置控制环境
 train-random:
     @echo "🎲 开始训练域随机化位置控制环境..."
-    python scripts/rl/train.py --task Isaac-Drone-Position-Control-Randomized-v0 --headless --num_envs 4096
+    python {{justfile_directory()}}/scripts/rsl_rl/train.py --task Isaac-Drone-Position-Control-Randomized-v0 --headless --num_envs 4096
 
 # 测试域随机化位置控制环境
 test-random:
     @echo "🎲 测试域随机化位置控制环境..."
-    python scripts/rl/play.py --task Isaac-Drone-Position-Control-Randomized-Play-v0 --num_envs 1
+    python {{justfile_directory()}}/scripts/rsl_rl/play.py --task Isaac-Drone-Position-Control-Randomized-Play-v0 --num_envs 1
 
 # 调试模式训练域随机化环境
 train-random-debug:
     @echo "🔧 调试模式训练域随机化位置控制环境..."
-    python scripts/rl/train.py --task Isaac-Drone-Position-Control-Randomized-v0 --num_envs 64 --max_iterations 1000
+    python {{justfile_directory()}}/scripts/rsl_rl/train.py --task Isaac-Drone-Position-Control-Randomized-v0 --num_envs 64 --max_iterations 1000
 
 # =============================================================================
 # 批量训练和测试
@@ -66,25 +67,25 @@ train-random-debug:
 train-all:
     @echo "🚀 开始训练所有环境..."
     @echo "1️⃣ 训练标准位置控制环境..."
-    python scripts/rl/train.py --task Isaac-Drone-Position-Control-v0 --headless --num_envs 2048 --max_iterations 10000
+    python {{justfile_directory()}}/scripts/rsl_rl/train.py --task Isaac-Drone-Position-Control-v0 --headless --num_envs 2048 --max_iterations 10000
     @echo "2️⃣ 训练域随机化位置控制环境..."
-    python scripts/rl/train.py --task Isaac-Drone-Position-Control-Randomized-v0 --headless --num_envs 2048 --max_iterations 10000
+    python {{justfile_directory()}}/scripts/rsl_rl/train.py --task Isaac-Drone-Position-Control-Randomized-v0 --headless --num_envs 2048 --max_iterations 10000
     @echo "✅ 所有训练完成！"
 
 # 测试所有环境
 test-all:
     @echo "🧪 开始测试所有环境..."
     @echo "1️⃣ 测试标准位置控制环境..."
-    python scripts/rl/play.py --task Isaac-Drone-Position-Control-Play-v0 --num_envs 1 --num_episodes 5
+    python {{justfile_directory()}}/scripts/rsl_rl/play.py --task Isaac-Drone-Position-Control-Play-v0 --num_envs 1 --num_episodes 5
     @echo "2️⃣ 测试域随机化位置控制环境..."
-    python scripts/rl/play.py --task Isaac-Drone-Position-Control-Randomized-Play-v0 --num_envs 1 --num_episodes 5
+    python {{justfile_directory()}}/scripts/rsl_rl/play.py --task Isaac-Drone-Position-Control-Randomized-Play-v0 --num_envs 1 --num_episodes 5
     @echo "✅ 所有测试完成！"
 
 # 快速测试所有环境
 test-all-quick:
     @echo "⚡ 快速测试所有环境..."
-    python scripts/rl/play.py --task Isaac-Drone-Position-Control-Play-v0 --num_episodes 2 --headless
-    python scripts/rl/play.py --task Isaac-Drone-Position-Control-Randomized-Play-v0 --num_episodes 2 --headless
+    python {{justfile_directory()}}/scripts/rsl_rl/play.py --task Isaac-Drone-Position-Control-Play-v0 --num_episodes 2 --headless
+    python {{justfile_directory()}}/scripts/rsl_rl/play.py --task Isaac-Drone-Position-Control-Randomized-Play-v0 --num_episodes 2 --headless
     @echo "✅ 快速测试完成！"
 
 # =============================================================================
@@ -94,22 +95,22 @@ test-all-quick:
 # 长时间训练标准环境
 train-pos-long:
     @echo "⏰ 长时间训练标准位置控制环境..."
-    python scripts/rl/train.py --task Isaac-Drone-Position-Control-v0 --headless --num_envs 4096 --max_iterations 50000
+    python {{justfile_directory()}}/scripts/rsl_rl/train.py --task Isaac-Drone-Position-Control-v0 --headless --num_envs 4096 --max_iterations 50000
 
 # 长时间训练域随机化环境
 train-random-long:
     @echo "⏰ 长时间训练域随机化位置控制环境..."
-    python scripts/rl/train.py --task Isaac-Drone-Position-Control-Randomized-v0 --headless --num_envs 4096 --max_iterations 50000
+    python {{justfile_directory()}}/scripts/rsl_rl/train.py --task Isaac-Drone-Position-Control-Randomized-v0 --headless --num_envs 4096 --max_iterations 50000
 
 # 多GPU训练标准环境
 train-pos-multi:
     @echo "🔀 多GPU训练标准位置控制环境..."
-    python scripts/rl/train.py --task Isaac-Drone-Position-Control-v0 --headless --num_gpus 4 --num_envs 8192
+    python {{justfile_directory()}}/scripts/rsl_rl/train.py --task Isaac-Drone-Position-Control-v0 --headless --num_gpus 4 --num_envs 8192
 
 # 多GPU训练域随机化环境
 train-random-multi:
     @echo "🔀 多GPU训练域随机化位置控制环境..."
-    python scripts/rl/train.py --task Isaac-Drone-Position-Control-Randomized-v0 --headless --num_gpus 4 --num_envs 8192
+    python {{justfile_directory()}}/scripts/rsl_rl/train.py --task Isaac-Drone-Position-Control-Randomized-v0 --headless --num_gpus 4 --num_envs 8192
 
 # =============================================================================
 # 性能测试和基准
@@ -119,15 +120,15 @@ train-random-multi:
 benchmark:
     @echo "📊 运行性能基准测试..."
     @echo "1️⃣ 标准位置控制环境基准..."
-    python scripts/rl/play.py --task Isaac-Drone-Position-Control-Play-v0 --num_episodes 10 --headless
+    python {{justfile_directory()}}/scripts/rsl_rl/play.py --task Isaac-Drone-Position-Control-Play-v0 --num_episodes 10 --headless
     @echo "2️⃣ 域随机化位置控制环境基准..."
-    python scripts/rl/play.py --task Isaac-Drone-Position-Control-Randomized-Play-v0 --num_episodes 10 --headless
+    python {{justfile_directory()}}/scripts/rsl_rl/play.py --task Isaac-Drone-Position-Control-Randomized-Play-v0 --num_episodes 10 --headless
     @echo "✅ 基准测试完成！"
 
 # 域随机化鲁棒性测试
 robustness-test:
     @echo "🛡️ 域随机化鲁棒性测试..."
-    python scripts/rl/play.py --task Isaac-Drone-Position-Control-Randomized-Play-v0 --num_episodes 50 --headless
+    python {{justfile_directory()}}/scripts/rsl_rl/play.py --task Isaac-Drone-Position-Control-Randomized-Play-v0 --num_episodes 50 --headless
 
 # 对比测试
 compare-envs:
@@ -203,12 +204,12 @@ quickstart:
 # 录制训练视频
 record-video:
     @echo "📹 录制训练视频..."
-    python scripts/rl/play.py --task Isaac-Drone-Position-Control-Play-v0 --video --num_episodes 1
+    python {{justfile_directory()}}/scripts/rsl_rl/play.py --task Isaac-Drone-Position-Control-Play-v0 --video --num_episodes 1
 
 # 录制域随机化视频
 record-video-random:
     @echo "📹 录制域随机化训练视频..."
-    python scripts/rl/play.py --task Isaac-Drone-Position-Control-Randomized-Play-v0 --video --num_episodes 1
+    python {{justfile_directory()}}/scripts/rsl_rl/play.py --task Isaac-Drone-Position-Control-Randomized-Play-v0 --video --num_episodes 1
 
 # 录制对比视频
 record-comparison:
@@ -232,7 +233,7 @@ info:
     @echo ""
     @echo "🛠️ 框架："
     @echo "  • Isaac Lab"
-    @echo "  • SKRL强化学习库"
+    @echo "  • RSL RL强化学习库"
     @echo "  • PyTorch"
     @echo "  • Gymnasium"
     @echo ""
@@ -245,17 +246,17 @@ info:
 # 原有训练命令（保持兼容性）
 train:
     @echo "🚁 原有训练命令（标准位置控制环境）..."
-    python scripts/rl/train.py --task Isaac-Drone-Position-Control-v0 --headless --num_envs 4096
+    python {{justfile_directory()}}/scripts/rsl_rl/train.py --task Isaac-Drone-Position-Control-v0 --headless --num_envs 4096
 
 # 原有测试训练命令
 test-train:
     @echo "🎯 原有测试训练命令..."
-    python scripts/rl/train.py --task Isaac-Drone-Position-Control-v0 --num_envs 5
+    python {{justfile_directory()}}/scripts/rsl_rl/train.py --task Isaac-Drone-Position-Control-v0 --num_envs 5
 
 # 原有测试命令
 test:
     @echo "🎯 原有测试命令..."
-    python3 scripts/rl/play.py --task Isaac-Drone-Position-Control-Play-v0 --num_envs 1
+    python3 {{justfile_directory()}}/scripts/rsl_rl/play.py --task Isaac-Drone-Position-Control-Play-v0 --num_envs 1
 
 # =============================================================================
 # 实用别名
@@ -264,19 +265,19 @@ test:
 # 常用命令别名
 t-pos:
     @echo "🚁 开始训练标准位置控制环境..."
-    python scripts/rl/train.py --task Isaac-Drone-Position-Control-v0 --headless --num_envs 4096
+    python {{justfile_directory()}}/scripts/rsl_rl/train.py --task Isaac-Drone-Position-Control-v0 --headless --num_envs 4096
 
 t-ran:
     @echo "🎲 开始训练域随机化位置控制环境..."
-    python scripts/rl/train.py --task Isaac-Drone-Position-Control-Randomized-v0 --headless --num_envs 4096
+    python {{justfile_directory()}}/scripts/rsl_rl/train.py --task Isaac-Drone-Position-Control-Randomized-v0 --headless --num_envs 4096
 
 tp:
     @echo "🔧 调试模式训练标准位置控制环境..."
-    python scripts/rl/train.py --task Isaac-Drone-Position-Control-v0 --num_envs 64 --max_iterations 1000
+    python {{justfile_directory()}}/scripts/rsl_rl/train.py --task Isaac-Drone-Position-Control-v0 --num_envs 64 --max_iterations 1000
 
 tr:
     @echo "🔧 调试模式训练域随机化环境..."
-    python scripts/rl/train.py --task Isaac-Drone-Position-Control-Randomized-v0 --num_envs 64 --max_iterations 1000
+    python {{justfile_directory()}}/scripts/rsl_rl/train.py --task Isaac-Drone-Position-Control-Randomized-v0 --num_envs 64 --max_iterations 1000
 
 # =============================================================================
 # Tensorboard 可视化和监控
@@ -285,72 +286,77 @@ tr:
 # 自动监控最新训练日志
 tb:
     @echo "📊 自动监控最新训练日志..."
-    python tb_monitor.py
+    python {{justfile_directory()}}/tb_monitor.py
 
 # 监控最新日志（自定义端口）
 tb-port port="6006":
     @echo "📊 监控最新训练日志 (端口: {{port}})..."
-    python tb_monitor.py --port {{port}}
+    python {{justfile_directory()}}/tb_monitor.py --port {{port}}
 
 # 监控指定日志目录
 tb-dir logdir:
     @echo "📊 监控指定日志目录: {{logdir}}..."
-    python tb_monitor.py --logdir {{logdir}}
+    python {{justfile_directory()}}/tb_monitor.py --logdir {{logdir}}
 
 # 列出所有可用日志目录
 tb-list:
     @echo "📋 列出所有可用日志目录..."
-    python tb_monitor.py --list
+    python {{justfile_directory()}}/tb_monitor.py --list
 
 # 监控无人机竞速训练日志
 tb-racer:
     @echo "🏁 监控无人机竞速训练日志..."
-    python tb_monitor.py --pattern "**/drone_racer/*"
+    python {{justfile_directory()}}/tb_monitor.py --pattern "**/drone_racer/*"
 
 # 监控位置控制训练日志
 tb-posctrl:
     @echo "🎯 监控位置控制训练日志..."
-    python tb_monitor.py --pattern "**/drone_position_control/*"
+    python {{justfile_directory()}}/tb_monitor.py --pattern "**/drone_position_control/*"
+
+# 监控RSL RL训练日志
+tb-rslrl:
+    @echo "🚀 监控RSL RL训练日志..."
+    python {{justfile_directory()}}/tb_monitor.py --pattern "logs/rsl_rl/**/*"
 
 # 远程访问tensorboard（0.0.0.0）
 tb-remote port="6006":
     @echo "🌐 启动远程tensorboard (端口: {{port}})..."
-    python tb_monitor.py --host 0.0.0.0 --port {{port}}
+    python {{justfile_directory()}}/tb_monitor.py --host 0.0.0.0 --port {{port}}
 
 # 预览将要删除的日志目录
 tb-cleanup-dry-run:
     @echo "🔍 预览将要删除的日志目录..."
-    python tb_monitor.py --cleanup-dry-run
+    python {{justfile_directory()}}/tb_monitor.py --cleanup-dry-run
 
 # 清理旧日志（保留最新的）
 tb-cleanup:
     @echo "🧹 清理旧日志目录（保留最新的）..."
-    python tb_monitor.py --cleanup
+    python {{justfile_directory()}}/tb_monitor.py --cleanup
 
 # 强制清理旧日志（跳过确认）
 tb-cleanup-force:
     @echo "🗑️ 强制清理旧日志目录（跳过确认）..."
-    python tb_monitor.py --cleanup --force
+    python {{justfile_directory()}}/tb_monitor.py --cleanup --force
 
 # 清理时保留最新N个日志
 tb-cleanup-keep count="1":
     @echo "🧹 清理旧日志目录（保留最新的 {{count}} 个）..."
-    python tb_monitor.py --cleanup --keep {{count}}
+    python {{justfile_directory()}}/tb_monitor.py --cleanup --keep {{count}}
 
 # 清理竞速训练日志
 tb-cleanup-racer:
     @echo "🏁 清理竞速训练旧日志..."
-    python tb_monitor.py --cleanup --pattern "**/drone_racer/*"
+    python {{justfile_directory()}}/tb_monitor.py --cleanup --pattern "**/drone_racer/*"
 
 # 清理位置控制训练日志
 tb-cleanup-posctrl:
     @echo "🎯 清理位置控制训练旧日志..."
-    python tb_monitor.py --cleanup --pattern "**/drone_position_control/*"
+    python {{justfile_directory()}}/tb_monitor.py --cleanup --pattern "**/drone_position_control/*"
 
 # 清理所有训练日志
 tb-cleanup-all:
     @echo "🗂️ 清理所有训练旧日志..."
-    python tb_monitor.py --cleanup --pattern "**/*_ppo_torch"
+    python {{justfile_directory()}}/tb_monitor.py --cleanup --pattern "**/*"
 
 # 完全清空所有日志目录
 tb-clean-all:
@@ -382,4 +388,4 @@ tb-size:
 # 原有tensorboard命令（保持兼容性）
 tensorboard:
     @echo "📊 启动tensorboard查看训练日志..."
-    python tb_monitor.py
+    python {{justfile_directory()}}/tb_monitor.py

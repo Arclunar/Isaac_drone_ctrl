@@ -478,17 +478,7 @@ def yaw_alignment_reward(
     current_yaw_vec = current_yaw_vec[:, :2]  # Return only x and y components
 
     # Calculate dot product as alignment measure
-    # Range: [-1, 1], where 1 = aligned, -1 = opposite
     yaw_alignment = torch.sum(target_yaw_vec * current_yaw_vec, dim=-1)
-
-    # Normalize to [0, 1] range:
-    # When dot_product = 1 (perfectly aligned): reward = 1
-    # When dot_product = -1 (opposite): reward = 0
-    # When dot_product = 0 (perpendicular): reward = 0.5
-    # normalized_reward = (yaw_alignment + 1.0) * 0.5
-
-    # cube the value
-    # cubic_value = yaw_alignment * yaw_alignment * yaw_alignment
 
     # square the value but keep the sign
     squared_value = yaw_alignment * torch.abs(yaw_alignment)
@@ -527,7 +517,6 @@ def reach_target_yaw_combined_reward(
     # get command and extract position and yaw
     command = env.command_manager.get_term(command_name).command
     target_pos = command[:, :3]
-    # target yaw vector is in elements 3 and 4 (not needed here since yaw_alignment_reward handles it)
 
     # get current drone state
     current_pos = asset.data.root_pos_w
@@ -555,7 +544,7 @@ def reach_target_yaw_combined_reward(
     )
 
     # Get simple yaw alignment reward
-    yaw_reward = yaw_alignment_reward(env, command_name, asset_cfg)
+    yaw_reward = yaw_alignment_reward(env, command_name, asset_cfg=asset_cfg)
 
     # Combine rewards multiplicatively
     if use_yaw_error:
@@ -564,32 +553,6 @@ def reach_target_yaw_combined_reward(
         combined_reward = reach_target_reward
 
     return combined_reward
-
-
-def yaw_error_penalty(
-    env: ManagerBasedRLEnv,
-    command_name: str,
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-) -> torch.Tensor:
-    """Simple penalty for yaw error.
-
-    Penalizes yaw misalignment from the target yaw.
-
-    Args:
-        env: Environment
-        command_name: Command name to get target position and yaw
-        asset_cfg: Asset configuration
-
-    Returns:
-        Yaw error penalty (higher values mean worse alignment)
-    """
-    # Get yaw alignment reward and convert to penalty
-    yaw_reward = yaw_alignment_reward(env, command_name, asset_cfg)
-
-    # Convert reward to penalty: 0 penalty when perfectly aligned, 1 penalty when completely misaligned
-    yaw_penalty = 1.0 - yaw_reward
-
-    return yaw_penalty
 
 
 def position_error_penalty(
@@ -627,165 +590,3 @@ def position_error_penalty(
         penalty = distance / max_distance
 
     return penalty
-
-
-def position_yaw_success_reward(
-    env: ManagerBasedRLEnv,
-    command_name: str,
-    position_tolerance: float = 0.1,
-    yaw_tolerance: float = 0.9,  # normalized threshold [0, 1], where 1 = perfect alignment
-    zero_vel_tolerance: float = 0.1,
-    min_time: float = 3.0,
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-) -> torch.Tensor:
-    """Reward for successfully reaching target position and yaw alignment.
-
-    Provides a large reward when the drone reaches the termination condition
-    for successful position and yaw control. Uses dot product for yaw alignment.
-
-    Args:
-        env: Environment
-        command_name: Command name to get target position and yaw
-        position_tolerance: Position tolerance (meters)
-        yaw_tolerance: Yaw tolerance as dot product threshold [0, 1], where 1 = perfect alignment
-        zero_vel_tolerance: Velocity tolerance (m/s)
-        min_time: Minimum time to stay at target (seconds)
-        reward_value: Reward value to give when successful
-        asset_cfg: Asset configuration
-
-    Returns:
-        Reward value when success condition is met, 0 otherwise
-    """
-    # extract the used quantities
-    asset: RigidObject = env.scene[asset_cfg.name]
-
-    # get target position, yaw and current state
-    command = env.command_manager.get_term(command_name).command
-    target_pos = command[:, :3]
-    target_yaw_vec = command[:, 3:5]  # target yaw vector in horizontal plane
-
-    current_pos = asset.data.root_pos_w
-    current_vel = asset.data.root_lin_vel_b
-    current_quat = asset.data.root_quat_w
-
-    # calculate position distance
-    pos_distance = torch.norm(current_pos - target_pos, dim=1)
-
-    # calculate velocity magnitude
-    vel_magnitude = torch.norm(current_vel, dim=1)
-
-    # calculate yaw alignment
-    yaw_align_value = yaw_alignment_reward(env, command_name, asset_cfg)
-    normalized_alignment = (yaw_align_value + 1.0) * 0.5
-
-    # check conditions
-    pos_condition = pos_distance < position_tolerance
-    yaw_condition = normalized_alignment > yaw_tolerance  # use normalized threshold
-    vel_condition = vel_magnitude < zero_vel_tolerance
-
-    # check if already at target for enough time (reuse the timer from termination function)
-    if not hasattr(env, "position_yaw_success_timer"):
-        env.position_yaw_success_timer = torch.zeros(env.num_envs, device=env.device)
-    elif env.position_yaw_success_timer.shape[0] != env.num_envs:
-        env.position_yaw_success_timer = torch.zeros(env.num_envs, device=env.device)
-
-    # update success timer
-    dt = env.step_dt
-    currently_successful = pos_condition & yaw_condition & vel_condition
-    env.position_yaw_success_timer[currently_successful] += dt
-    env.position_yaw_success_timer[~currently_successful] = 0.0
-
-    # check if held for sufficient time
-    time_condition = env.position_yaw_success_timer >= min_time
-
-    # success when all conditions are met
-    success = (pos_condition & yaw_condition & vel_condition & time_condition)
-
-    # give reward only when first achieving success (to avoid repeated rewards)
-    if not hasattr(env, "position_yaw_success_given"):
-        env.position_yaw_success_given = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
-    elif env.position_yaw_success_given.shape[0] != env.num_envs:
-        env.position_yaw_success_given = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
-
-    # give reward only once per episode when success is first achieved
-    reward = torch.where(success & ~env.position_yaw_success_given,
-                        torch.ones_like(success, dtype=torch.float32),
-                        torch.zeros_like(success, dtype=torch.float32))
-
-    # mark that reward has been given
-    env.position_yaw_success_given = env.position_yaw_success_given | success
-
-    return reward
-
-
-def stable_hovering_reward(
-    env: ManagerBasedRLEnv,
-    command_name: str,
-    distance_threshold: float = 1.0,
-    use_yaw_alignment: bool = True,
-    yaw_weight: float = 1.0,
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-) -> torch.Tensor:
-    """稳定悬停奖励：在目标附近时给予基于距离、角速度和yaw对齐的综合奖励。
-
-    当无人机接近目标位置时，此奖励函数会：
-    1. 计算与目标的距离（距离越小奖励越高）
-    2. 计算角速度大小（角速度越小奖励越高）
-    3. 计算yaw对齐程度（朝向越正确奖励越高）
-    4. 在目标附近时（distance < distance_threshold），给予更高的综合奖励
-
-    Args:
-        env: 环境
-        command_name: 指令名称，用于获取目标位置和yaw
-        distance_threshold: 距离阈值（米），小于此值时启用高奖励模式
-        reward_factor: 奖励缩放因子
-        use_yaw_alignment: 是否使用yaw对齐奖励
-        yaw_weight: yaw对齐奖励的权重
-        asset_cfg: 资产配置
-
-    Returns:
-        稳定悬停奖励值（包含yaw对齐）
-    """
-    # 提取所需量
-    asset: RigidObject = env.scene[asset_cfg.name]
-
-    # 获取目标位置
-    target_pos = env.command_manager.get_term(command_name).command[:, :3]
-
-    # 获取当前状态
-    current_pos = asset.data.root_pos_w
-    current_ang_vel = asset.data.root_ang_vel_b
-
-    # 计算距离和角速度
-    position_distance = torch.norm(current_pos - target_pos, dim=1)
-    angular_vel_magnitude = torch.norm(current_ang_vel, dim=1)
-
-    # 基础奖励：距离越近奖励越高
-    distance_reward = torch.exp(-position_distance)
-
-    # 稳定性奖励：角速度越小奖励越高
-    stability_reward = torch.exp(-angular_vel_magnitude)
-
-    # 计算yaw对齐奖励（如果启用）
-    if use_yaw_alignment:
-        yaw_reward = yaw_alignment_reward(env, command_name, asset_cfg)
-        # 将yaw奖励从[-1,1]范围映射到[0,1]范围，作为乘法因子
-        # yaw_reward已经是立方值，范围仍在[-1,1]
-        yaw_alignment_factor = (yaw_reward + 1.0) * 0.5  # 映射到[0,1]
-        # 应用权重，确保因子不会为0（避免完全消除其他奖励）
-        yaw_alignment_factor = yaw_weight * yaw_alignment_factor + (1.0 - yaw_weight)
-    else:
-        yaw_alignment_factor = 1.0  # 不使用yaw对齐时因子为1
-
-    # 判断是否在目标附近
-    near_target = position_distance < distance_threshold
-
-    # 在目标附近时，给予包含yaw对齐的高奖励
-    combined_reward = torch.where(
-        near_target,
-        distance_reward * stability_reward * yaw_alignment_factor,  # 目标附近：包含yaw的高奖励
-        distance_reward * 0.0  # 远离目标：低奖励，主要鼓励接近目标
-    )
-
-    return combined_reward
-

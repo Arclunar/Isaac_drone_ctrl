@@ -178,14 +178,14 @@ class CommandsCfg:
     position_command = mdp.PositionControlCommandCfg(
         asset_name="robot",
         
-        # fixed_target_positions = [0.0, 0.0, 1.5 , 0.0], # x, y ,z , yaw (radians)
+        fixed_target_positions = [0.0, 0.0, 1.5 , 0.0], # x, y ,z , yaw (radians)
 
         target_position_range=(
             (-3.0, 3.0),  # x 
             (-3.0, 3.0),  # y 
             (0.5, 3.0)    # z 
         ),
-        resampling_time_range=(15.0, 16.0),  
+        resampling_time_range=(30.0, 60.0),  
         debug_vis=True,
     )
 
@@ -196,13 +196,14 @@ class RewardsCfg:
     # Progress奖励：鼓励比上一次更接近目标
     # progress_reward = RewTerm(
     #     func=mdp.progress,
-    #     weight=40.0,  # 较高的权重鼓励持续进步
+    #     weight=40.0, 
     #     params={"command_name": "position_command"}
     # )
 
+    # 靠近和远离赋予不同的权重
     # progress_reward = RewTerm(
     #     func=mdp.progress_weighted,
-    #     weight=40.0,  # 较高的权重鼓励持续进步
+    #     weight=40.0,  
     #     params={"command_name": "position_command","approach_weight":1.0,"retreat_penalty":3.0}
     # )
 
@@ -220,15 +221,8 @@ class RewardsCfg:
     #     params={"sensor_cfg": SceneEntityCfg("collision_sensor"), "threshold": 0.01}
     # )
 
-    # 动作变化惩罚：减少控制输入的抖动
-    # action_change_penalty = RewTerm(
-    #     func=mdp.action_change_penalty,
-    #     weight=-0.05,  # 惩罚权重，可根据需要调整
-    #     params={"squared": True}
-    # )
-
     # 角速度惩罚：鼓励无人机保持稳定的角速度
-    ang_vel_l2 = RewTerm(func=mdp.ang_vel_l2, weight=-0.05)
+    ang_vel_l2 = RewTerm(func=mdp.ang_vel_l2, weight=-0.1)
 
     # 远离目标惩罚：当远离目标时施加惩罚
     away_from_target_penalty = RewTerm(
@@ -237,12 +231,12 @@ class RewardsCfg:
         params={"distance": 10.0, "height_range": (-10.0, 10.0), "command_name": "position_command"}
     )
 
-    # 单独的yaw对齐奖励 - 鼓励无人机对齐到目标yaw方向
-    yaw_alignment_reward = RewTerm(
-        func=mdp.yaw_alignment_reward,
-        weight=10.0,  # 适中的权重，鼓励yaw对齐但不过度影响其他任务
-        params={"command_name": "position_command"}
-    )
+    # 单独的yaw对齐奖励
+    # yaw_alignment_reward = RewTerm(
+    #     func=mdp.yaw_alignment_reward,
+    #     weight=10.0,  
+    #     params={"command_name": "position_command"}
+    # )
 
     # 改进的到达目标奖励与yaw奖励相乘
     reach_target_yaw_combined = RewTerm(
@@ -319,7 +313,7 @@ class DronePositionControlEnvCfg_PLAY(ManagerBasedRLEnvCfg):
         self.events.push_robot = None
 
         self.decimation = 4
-        self.episode_length_s = 15.0 
+        self.episode_length_s = 10.0
 
         self.viewer.eye = (-15.0, -15.0, 15.0)
         self.viewer.lookat = (0.0, 0.0, 1.0)
