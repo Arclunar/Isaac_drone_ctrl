@@ -111,6 +111,28 @@ test-train-dr-headless *ARGS:
     python {{justfile_directory()}}/scripts/rsl_rl/test_training.py --task Isaac-Drone-Position-Control-v0 --headless {{ARGS}}
 
 # =============================================================================
+# X500 物理参数测试
+# =============================================================================
+
+# 测试 X500 物理参数（默认1个环境，3次reset）
+test-x500 *ARGS:
+    cd {{justfile_directory()}}
+    @echo "🔬 测试 X500 物理参数设置..."
+    python {{justfile_directory()}}/scripts/rsl_rl/test_x500_training.py --task Isaac-Drone-Position-Control-v0 {{ARGS}}
+
+# 测试 X500 物理参数（更多reset次数）
+test-x500-long *ARGS:
+    cd {{justfile_directory()}}
+    @echo "🔬 测试 X500 物理参数设置（更多reset）..."
+    python {{justfile_directory()}}/scripts/rsl_rl/test_x500_training.py --task Isaac-Drone-Position-Control-v0 --num_resets 5 {{ARGS}}
+
+# 测试 X500 物理参数（headless模式）
+test-x500-headless *ARGS:
+    cd {{justfile_directory()}}
+    @echo "🔬 测试 X500 物理参数设置（无界面）..."
+    python {{justfile_directory()}}/scripts/rsl_rl/test_x500_training.py --task Isaac-Drone-Position-Control-v0 --headless {{ARGS}}
+
+# =============================================================================
 # 域随机化位置控制环境
 # =============================================================================
 

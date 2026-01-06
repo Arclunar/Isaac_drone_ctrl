@@ -10,13 +10,14 @@ import torch
 
 
 class Motor:
-    def __init__(self, num_envs, taus, init, max_rate, min_rate, dt, use, device="cpu", dtype=torch.float32):
+    def __init__(self, num_envs, taus_up, taus_down, init, max_rate, min_rate, dt, use, device="cpu", dtype=torch.float32):
         """
-        Initializes the motor model.
+        Initializes the motor model with separate time constants for acceleration and deceleration.
 
         Parameters:
         - num_envs: Number of envs.
-        - taus: (4,) Tensor or list specifying time constants per motor.
+        - taus_up: (4,) Tensor or list specifying time constants for increasing omega per motor (acceleration).
+        - taus_down: (4,) Tensor or list specifying time constants for decreasing omega per motor (deceleration).
         - init: (4,) Tensor or list specifying the initial omega per motor. (rad/s)
         - max_rate: (4,) Tensor or list specifying max rate of change of omega per motor. (rad/s^2)
         - min_rate: (4,) Tensor or list specifying min rate of change of omega per motor. (rad/s^2)
@@ -26,7 +27,7 @@ class Motor:
         - dtype: Data type for tensors.
         """
         self.num_envs = num_envs
-        self.num_motors = len(taus)
+        self.num_motors = len(taus_up)
         self.dt = dt
         self.use = use
         self.init = init
@@ -36,13 +37,15 @@ class Motor:
         self.omega = torch.tensor(init, device=device).expand(num_envs, -1).clone()  # (num_envs, num_motors)
 
         # Convert to tensors and expand for all drones
-        self.tau = torch.tensor(taus, device=device).expand(num_envs, -1)  # (num_envs, num_motors)
+        self.tau_up = torch.tensor(taus_up, device=device).expand(num_envs, -1)  # (num_envs, num_motors)
+        self.tau_down = torch.tensor(taus_down, device=device).expand(num_envs, -1)  # (num_envs, num_motors)
         self.max_rate = torch.tensor(max_rate, device=device).expand(num_envs, -1)  # (num_envs, num_motors)
         self.min_rate = torch.tensor(min_rate, device=device).expand(num_envs, -1)  # (num_envs, num_motors)
 
     def compute(self, omega_ref):
         """
         Computes the new omega values based on reference omega and motor dynamics.
+        Uses different time constants for acceleration (omega increasing) and deceleration (omega decreasing).
 
         Parameters:
         - omega_ref: (num_envs, num_motors) Tensor of reference omega values.
@@ -55,8 +58,16 @@ class Motor:
             self.omega = omega_ref
             return self.omega
 
-        # Compute omega rate using first-order motor dynamics
-        omega_rate = (1.0 / self.tau) * (omega_ref - self.omega)  # (num_envs, num_motors)
+        # Determine if each motor is accelerating or decelerating
+        # accelerating: omega_ref > omega (use tau_up)
+        # decelerating: omega_ref < omega (use tau_down)
+        accelerating = omega_ref > self.omega
+        
+        # Select appropriate time constant based on direction
+        tau = torch.where(accelerating, self.tau_up, self.tau_down)
+        
+        # Compute omega rate using first-order motor dynamics with direction-dependent tau
+        omega_rate = (1.0 / tau) * (omega_ref - self.omega)  # (num_envs, num_motors)
         omega_rate = omega_rate.clamp(self.min_rate, self.max_rate)
 
         # Integrate

@@ -36,6 +36,43 @@ class ControlAction(ActionTerm):
         # 初始化父类
         super().__init__(cfg, env)
 
+        # Load physics config if not provided
+        if self.cfg.physics_config is None:
+            from ..config.x500_config import X500_CONFIG
+            physics_config = X500_CONFIG
+        else:
+            physics_config = self.cfg.physics_config
+        
+        # Load rate controller config if not provided
+        if self.cfg.rate_controller_config is None:
+            from ..config.x500_config import X500_RATE_CONTROLLER_CONFIG
+            rate_controller_config = X500_RATE_CONTROLLER_CONFIG
+        else:
+            rate_controller_config = self.cfg.rate_controller_config
+        
+        # Initialize all parameters from physics config
+        self.cfg.arm_length = physics_config.arm_length
+        self.cfg.thrust_coeff = physics_config.thrust_coeff
+        self.cfg.drag_coeff = physics_config.drag_coeff
+        self.cfg.motor_omega_max = physics_config.motor_omega_max
+        self.cfg.motor_taus_up = (physics_config.motor_tau_up,) * 4
+        self.cfg.motor_taus_down = (physics_config.motor_tau_down,) * 4
+        self.cfg.motor_omega_init = (physics_config.motor_omega_max * 0.5,) * 4
+        # Use motor_omega_max to derive max and min rates (large enough to not limit in practice)
+        self.cfg.motor_omega_max_rate = (physics_config.motor_omega_max * 50.0,) * 4
+        self.cfg.motor_omega_min_rate = (-physics_config.motor_omega_max * 50.0,) * 4
+        self.cfg.body_inertia = (physics_config.ixx, physics_config.iyy, physics_config.izz)
+        
+        # Initialize rate controller parameters from rate controller config
+        self.cfg.rate_p_gains = rate_controller_config.rate_p_gains
+        self.cfg.rate_i_gains = rate_controller_config.rate_i_gains
+        self.cfg.rate_d_gains = rate_controller_config.rate_d_gains
+        self.cfg.rate_i_limits = rate_controller_config.rate_i_limits
+        self.cfg.rate_ff_gains = rate_controller_config.rate_ff_gains
+        self.cfg.max_rate_error_for_i_reduction = rate_controller_config.max_rate_error_for_i_reduction
+        self.cfg.angular_accel_filter_enabled = rate_controller_config.angular_accel_filter_enabled
+        self.cfg.angular_accel_cutoff_freq_hz = rate_controller_config.angular_accel_cutoff_freq_hz
+
         # 保存配置
         self.cfg = cfg
 
@@ -57,17 +94,18 @@ class ControlAction(ActionTerm):
         self._allocation = Allocation(
             num_envs=self.num_envs,
             arm_length=self.cfg.arm_length,
-            thrust_coeff=self.cfg.thrust_coef,
-            drag_coeff=self.cfg.drag_coef,
+            thrust_coeff=self.cfg.thrust_coeff,
+            drag_coeff=self.cfg.drag_coeff,
             device=self.device,
             dtype=self._raw_actions.dtype,
         )
         self._motor = Motor(
             num_envs=self.num_envs,
-            taus=self.cfg.taus,
-            init=self.cfg.init,
-            max_rate=self.cfg.max_rate,
-            min_rate=self.cfg.min_rate,
+            taus_up=self.cfg.motor_taus_up,
+            taus_down=self.cfg.motor_taus_down,
+            init=self.cfg.motor_omega_init,
+            max_rate=self.cfg.motor_omega_max_rate,
+            min_rate=self.cfg.motor_omega_min_rate,
             dt=env.physics_dt,
             use=self.cfg.use_motor_model,
             device=self.device,
@@ -75,7 +113,7 @@ class ControlAction(ActionTerm):
         )
         # 设置控制模式
         self._control_mode = self.cfg.control_mode.lower()
-        max_motor_thrust = self.cfg.thrust_coef * (self.cfg.omega_max**2)
+        max_motor_thrust = self.cfg.thrust_coeff * (self.cfg.motor_omega_max**2)
         self._max_motor_thrust = torch.tensor(max_motor_thrust, dtype=self._raw_actions.dtype, device=self.device)
         self._max_motor_thrust_value = float(max_motor_thrust)
         self._total_thrust_max = self._max_motor_thrust * 4.0
@@ -87,9 +125,17 @@ class ControlAction(ActionTerm):
         if self._control_mode == "body_rate":
             self._body_rate_controller = BodyRateController(
                 num_envs=self.num_envs,
-                rate_gains=self.cfg.rate_gains,
+                rate_p_gains=self.cfg.rate_p_gains,
+                rate_i_gains=self.cfg.rate_i_gains,
+                rate_d_gains=self.cfg.rate_d_gains,
+                rate_i_limits=self.cfg.rate_i_limits,
+                rate_ff_gains=self.cfg.rate_ff_gains,
                 inertia=self.cfg.body_inertia,
                 max_body_rates=self.cfg.max_body_rate,
+                max_rate_error_for_i_reduction=self.cfg.max_rate_error_for_i_reduction,
+                angular_accel_filter_enabled=self.cfg.angular_accel_filter_enabled,
+                angular_accel_cutoff_freq_hz=self.cfg.angular_accel_cutoff_freq_hz,
+                dt=env.physics_dt,
                 device=self.device,
                 dtype=self._raw_actions.dtype,
             )
@@ -233,7 +279,7 @@ class ControlAction(ActionTerm):
         if self._control_mode == "motor":
             # 直接映射到电机转速
             mapped = (clamped + 1.0) / 2.0
-            omega_ref = self.cfg.omega_max * mapped
+            omega_ref = self.cfg.motor_omega_max * mapped
             # Store wrench_cmd as zeros for motor mode (no wrench command in this mode)
             self._wrench_cmd[:] = 0.0
         else:
@@ -323,37 +369,61 @@ class ControlActionCfg(ActionTermCfg):
 
     asset_name: str = "robot"
     """Name of the asset in the environment for which the commands are generated."""
-    arm_length: float = 0.35
-    """Length of the arms of the drone in meters."""
-    drag_coef: float = 1.5e-9
-    """Drag torque coefficient."""
-    thrust_coef: float = 2.25e-7
-    """Thrust coefficient.
-    Calculated with 5145 rad/s max angular velociy, thrust to weight: 4, mass: 0.6076 kg and gravity: 9.81 m/s^2.
-    thrust_coef = (4 * 0.6076 * 9.81) / (4 * 5145**2) = 2.25e-7."""
-    omega_max: float = 5145.0
-    """Maximum angular velocity of the drone motors in rad/s.
-    Calculated with 1950KV motor, with 6S LiPo battery with 4.2V per cell.
-    1950 * 6 * 4.2 = 49,140 RPM ~= 5145 rad/s."""
-    # taus: list[float] = (0.0001, 0.0001, 0.0001, 0.0001)
-    taus: list[float] = (0.0125, 0.0125, 0.0125, 0.0125)
-    """Time constants for each motor."""
-    init: list[float] = (2572.5, 2572.5, 2572.5, 2572.5)
-    """Initial angular velocities for each motor in rad/s."""
-    max_rate: list[float] = (50000.0, 50000.0, 50000.0, 50000.0)
-    """Maximum rate of change of angular velocities for each motor in rad/s^2."""
-    min_rate: list[float] = (-50000.0, -50000.0, -50000.0, -50000.0)
-    """Minimum rate of change of angular velocities for each motor in rad/s^2."""
+    physics_config = None
+    """Physics configuration object. If None, uses X500_CONFIG from config/x500_config.py.
+    All physical parameters (arm_length, thrust_coeff, drag_coeff, omega_max, motor time constants, 
+    body_inertia) are automatically loaded from this config."""
+    rate_controller_config = None
+    """Rate controller configuration object. If None, uses X500_RATE_CONTROLLER_CONFIG from config/x500_config.py.
+    All PID gains, integral limits, and angular acceleration filter parameters are automatically loaded from this config."""
     use_motor_model: bool = False
     """Flag to determine if motor delay is bypassed."""
     control_mode: str = "body_rate"
     """Control strategy: 'motor' for direct rotor commands, 'body_rate' for throttle + rate commands."""
-    rate_gains: tuple[float, float, float] = (2.0, 2.0, 0.05)
-    """Proportional gains used by the body-rate controller."""
-    max_body_rate: tuple[float, float, float] = (1.5, 1.5, 1.0)
+    
+    # PID rate controller gains (automatically set from rate_controller_config)
+    rate_p_gains: tuple[float, float, float] = (0.5, 0.5, 0.05)
+    """Proportional gains for body-rate controller [roll, pitch, yaw]. Auto-loaded from rate_controller_config."""
+    rate_i_gains: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    """Integral gains for body-rate controller [roll, pitch, yaw]. Auto-loaded from rate_controller_config."""
+    rate_d_gains: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    """Derivative gains for body-rate controller [roll, pitch, yaw]. Auto-loaded from rate_controller_config."""
+    rate_i_limits: tuple[float, float, float] = (0.3, 0.3, 0.4)
+    """Maximum absolute integral values [roll, pitch, yaw]. Auto-loaded from rate_controller_config."""
+    rate_ff_gains: tuple[float, float, float] | None = None
+    """Feedforward gains for body-rate controller [roll, pitch, yaw]. Auto-loaded from rate_controller_config."""
+    max_rate_error_for_i_reduction: float = 400.0
+    """Rate error threshold (degrees) for I-term reduction. Auto-loaded from rate_controller_config."""
+    angular_accel_filter_enabled: bool = True
+    """Enable angular acceleration filtering for D-term. Auto-loaded from rate_controller_config."""
+    angular_accel_cutoff_freq_hz: float = 50.0
+    """Low-pass filter cutoff frequency for angular acceleration [Hz]. Auto-loaded from rate_controller_config."""
+    
+    max_body_rate: tuple[float, float, float] = (3.0, 3.0, 1.0)
     """Maximum absolute commanded body rates in rad/s."""
     throttle_limits: tuple[float, float] = (0.0, 1.0)
     """Throttle fraction limits applied after action mapping."""
-    # no use    
-    body_inertia: tuple[float, float, float] = (0.003, 0.003, 0.006)
-    """Diagonal inertia values (kg·m²) used in the body-rate controller."""
+    
+    # The following parameters are automatically set from physics_config during initialization
+    # They are defined here for type hinting and documentation purposes only
+    arm_length: float = None  # type: ignore
+    """Length of the arms of the drone in meters. Automatically set from physics_config."""
+    drag_coeff: float = None  # type: ignore
+    """Drag torque coefficient. Automatically set from physics_config."""
+    thrust_coeff: float = None  # type: ignore
+    """Thrust coefficient. Automatically set from physics_config.
+    Converts motor angular velocity squared to thrust force: thrust = thrust_coeff * omega^2"""
+    motor_omega_max: float = None  # type: ignore
+    """Maximum motor rotor angular velocity in rad/s. Automatically set from physics_config."""
+    motor_taus_up: list[float] = None  # type: ignore
+    """Motor time constants for acceleration. Automatically set from physics_config."""
+    motor_taus_down: list[float] = None  # type: ignore
+    """Motor time constants for deceleration. Automatically set from physics_config."""
+    motor_omega_init: list[float] = None  # type: ignore
+    """Initial motor angular velocities. Automatically set from physics_config."""
+    motor_omega_max_rate: list[float] = None  # type: ignore
+    """Maximum rate of change of motor angular velocities. Automatically set from physics_config."""
+    motor_omega_min_rate: list[float] = None  # type: ignore
+    """Minimum rate of change of motor angular velocities. Automatically set from physics_config."""
+    body_inertia: tuple[float, float, float] = None  # type: ignore
+    """Diagonal inertia values (kg·m²). Automatically set from physics_config (ixx, iyy, izz)."""

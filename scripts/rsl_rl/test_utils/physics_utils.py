@@ -60,11 +60,11 @@ class PhysicsInspector:
             inertia_current = inertia_env[body_idx]
             inertia_default = default_inertia[body_idx]
             print(f"  Inertia (diagonal elements, kg·m²):")
-            print(f"    Current:  Ixx={inertia_current[0]:.8f}, Iyy={inertia_current[1]:.8f}, Izz={inertia_current[2]:.8f}")
-            print(f"    Default:  Ixx={inertia_default[0]:.8f}, Iyy={inertia_default[1]:.8f}, Izz={inertia_default[2]:.8f}")
+            print(f"    Current:  Ixx={inertia_current[0]:.8f}, Iyy={inertia_current[4]:.8f}, Izz={inertia_current[8]:.8f}")
+            print(f"    Default:  Ixx={inertia_default[0]:.8f}, Iyy={inertia_default[4]:.8f}, Izz={inertia_default[8]:.8f}")
             ixx_ratio = inertia_current[0]/inertia_default[0] if inertia_default[0] != 0 else 0
-            iyy_ratio = inertia_current[1]/inertia_default[1] if inertia_default[1] != 0 else 0
-            izz_ratio = inertia_current[2]/inertia_default[2] if inertia_default[2] != 0 else 0
+            iyy_ratio = inertia_current[4]/inertia_default[4] if inertia_default[4] != 0 else 0
+            izz_ratio = inertia_current[8]/inertia_default[8] if inertia_default[8] != 0 else 0
             print(f"    Ratio:    Ixx={ixx_ratio:.4f}x, Iyy={iyy_ratio:.4f}x, Izz={izz_ratio:.4f}x")
         
         # Total mass

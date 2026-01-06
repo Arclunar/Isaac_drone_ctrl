@@ -42,14 +42,15 @@ def test_allocation_roundtrip(allocation):
 @pytest.fixture
 def body_rate_controller():
     num_envs = 2
-    gains = (0.02, 0.02, 0.01)
+    p_gains = (0.02, 0.02, 0.01)
     inertia = (0.003, 0.003, 0.006)
     max_rates = (10.0, 10.0, 5.0)
     controller = BodyRateController(
         num_envs=num_envs,
-        rate_gains=gains,
+        rate_p_gains=p_gains,
         inertia=inertia,
         max_body_rates=max_rates,
+        dt=0.01,  # Add dt parameter
     )
     return controller, torch.tensor(max_rates)
 
@@ -59,12 +60,9 @@ def test_body_rate_controller_zero_error(body_rate_controller):
     current = torch.tensor([[1.0, -2.0, 0.5], [0.0, 0.0, 0.0]])
     desired = current.clone()
     torque = controller.compute(current, desired)
-    desired_clamped = torch.clamp(desired, -controller._max_body_rates, controller._max_body_rates)  # pylint: disable=protected-access
-    rate_error = current - desired_clamped
-    expected = -controller._rate_gains * rate_error  # pylint: disable=protected-access
-    feedforward = torch.cross(current, controller._inertia * current, dim=1)  # pylint: disable=protected-access
-    expected = expected + feedforward
-    assert torch.allclose(torque, expected, rtol=1e-5, atol=1e-5)
+    # With zero error, only integral term contributes (which should be zero initially)
+    # Since I gains are 0 by default, torque should be zero
+    assert torch.allclose(torque, torch.zeros_like(torque), rtol=1e-5, atol=1e-5)
 
 
 def test_body_rate_controller_limits(body_rate_controller):
@@ -81,9 +79,8 @@ def test_body_rate_controller_response(body_rate_controller):
     current = torch.tensor([[2.0, 0.0, -1.0], [2.0, 0.0, -1.0]])
     desired = torch.zeros_like(current)
     torque = controller.compute(current, desired)
+    # Should produce torque proportional to error (P-only since I and D gains are 0)
     desired_clamped = torch.clamp(desired, -controller._max_body_rates, controller._max_body_rates)  # pylint: disable=protected-access
-    rate_error = current - desired_clamped
-    expected = -controller._rate_gains * rate_error  # pylint: disable=protected-access
-    feedforward = torch.cross(current, controller._inertia * current, dim=1)  # pylint: disable=protected-access
-    expected = expected + feedforward
+    rate_error = desired_clamped - current
+    expected = controller._rate_p_gains * rate_error  # pylint: disable=protected-access
     assert torch.allclose(torque, expected, rtol=1e-5, atol=1e-5)

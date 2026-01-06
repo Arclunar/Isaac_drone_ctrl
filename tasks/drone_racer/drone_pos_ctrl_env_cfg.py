@@ -29,6 +29,7 @@ from isaaclab.envs.mdp.events import randomize_rigid_body_mass  # 域随机化�
 
 from . import mdp
 from assets.five_in_drone import FIVE_IN_DRONE  # isort:skip
+from .config.x500_config import X500_CONFIG  # isort:skip
 
 
 @configclass
@@ -61,6 +62,7 @@ class DronePositionControlSceneCfg(InteractiveSceneCfg):
 @configclass
 class ActionsCfg:
     control_action: mdp.ControlActionCfg = mdp.ControlActionCfg(
+        physics_config=X500_CONFIG,
         use_motor_model=True
     )
 
@@ -161,26 +163,16 @@ class EventCfg:
         },
     )
 
-    # 使用自定义质量随机化函数，避免官方实现影响 props 组件
-    # randomize_rigid_body_mass_event = EventTerm(
-    #     func=mdp.randomize_body_mass_only,
-    #     mode="startup",
-    #     params={
-    #         "asset_cfg_name": "robot",
-    #         "mass_range": (0.4, 0.6),
-    #         "body_name": "body",  # Only randomize the main body, not props
-    #     },
-    # )
-    
-    # 官方实现
-    randomize_rigid_body_mass_event = EventTerm(
-        func=randomize_rigid_body_mass,
+    # 无人机质量和惯量域随机化 (匹配目标平台 + 轻微随机化)
+    # 注意: 惯量会随质量同步缩放以保持物理正确性 (I ∝ m)
+    randomize_drone_physics = EventTerm(
+        func=mdp.randomize_drone_mass_inertia,
         mode="startup",
         params={
-            "asset_cfg": SceneEntityCfg("robot", body_names="body"),
-            "mass_distribution_params": (0.8, 1.2),
-            "operation": "scale",
-            "recompute_inertia": True,
+            "asset_cfg_name": "robot",
+            "body_name": "body",
+            "mass_scale_range": (0.95, 1.05),  # ±5% 质量和惯量随机化
+            "physics_config": X500_CONFIG,  # 使用 X500 配置
         },
     )
 
@@ -219,16 +211,19 @@ class EventCfg_PLAY:
         },
     )
 
-    # randomize_rigid_body_mass = EventTerm(
-    #     func= randomize_rigid_body_mass,
-    #     mode="startup",
-    #     params={
-    #         "asset_cfg": SceneEntityCfg("robot", body_names="body"),
-    #         "mass_distribution_params": (1.0, 1.0),
-    #         "operation": "abs",
-    #         "recompute_inertia" : True,
-    #         },
-    # )
+    # 无人机质量和惯量设置 (无随机化，用于测试)
+    # 评估时使用固定的无人机物理参数 (无域随机化)
+    # 注意: 惯量会随质量同步缩放以保持物理正确性 (I ∝ m)
+    set_drone_physics = EventTerm(
+        func=mdp.randomize_drone_mass_inertia,
+        mode="reset",
+        params={
+            "asset_cfg_name": "robot",
+            "body_name": "body",
+            "mass_scale_range": (0.8, 1.2),  # 固定质量和惯量
+            "physics_config": X500_CONFIG,  # 使用 X500 配置
+        },
+    )
 
 
 @configclass
@@ -288,22 +283,22 @@ class RewardsCfg:
 
 
     # 角速度惩罚：鼓励无人机保持稳定的角速度
-    ang_vel_l2 = RewTerm(func=mdp.ang_vel_l2, weight=-0.01)
+    ang_vel_l2 = RewTerm(func=mdp.ang_vel_l2, weight=-0.001)
 
     # Action变化率惩罚：鼓励平滑的控制
-    action_rate_l2 = RewTerm(func=mdp.action_rate_l2, weight=-0.01)
+    action_rate_l2 = RewTerm(func=mdp.action_rate_l2, weight=-0.001)
 
     # Action限制惩罚：惩罚超出 [-1, 1] 范围的action
     action_limit_penalty = RewTerm(
         func=mdp.action_limit_penalty, 
-        weight=-50.0,
+        weight=-10.0,
         params={"threshold": 1.0}
     )
 
     # 远离目标惩罚：当远离目标时施加惩罚
     away_from_target_penalty = RewTerm(
         func=mdp.flyaway_position_control,
-        weight=-50.0,  # 增加远离目标惩罚
+        weight=-5.0,  # 增加远离目标惩罚
         params={"distance": 10.0, 
                 "height_range": (-10.0, 10.0), 
                 "command_name": "position_command"
@@ -320,7 +315,7 @@ class RewardsCfg:
     # 改进的到达目标奖励与yaw奖励相乘
     reach_target_yaw_combined = RewTerm(
         func=mdp.reach_target_yaw_combined_reward,
-        weight=1.0,
+        weight=5.0,
         params={
             "command_name": "position_command",
             "tolerance": 5.0,  # 切换到指数奖励的距离阈值（米）

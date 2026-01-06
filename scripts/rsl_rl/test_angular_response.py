@@ -22,6 +22,7 @@ parser.add_argument("--test_duration", type=float, default=60.0, help="Test dura
 parser.add_argument("--real_time", action="store_true", default=True, help="Run simulation in real-time.")
 parser.add_argument("--disable_logging", action="store_true", default=True, help="Disable data logging to file (only use ROS2).")
 parser.add_argument("--disable_stats", action="store_true", default=True, help="Disable statistics collection for better performance.")
+parser.add_argument("--random_targets", action="store_true", default=False, help="Enable random target position sampling (disables fixed target).")
 parser.add_argument("--randomize_mass", action="store_true", default=False, help="Enable mass randomization on reset.")
 parser.add_argument("--mass_min", type=float, default=0.4, help="Minimum mass for randomization (kg).")
 parser.add_argument("--mass_max", type=float, default=0.6, help="Maximum mass for randomization (kg).")
@@ -133,19 +134,28 @@ def main():
             print(f"[INFO] Mass will be randomized on each reset")
         else:
             # Disable mass randomization
-            env_cfg.events.randomize_rigid_body_mass_event = None
-            print(f"[INFO] Mass randomization disabled for consistent testing")
+            # use default play cfg randomization
+            print(f"[INFO] use default play cfg mass randomization for consistent testing")
+            # env_cfg.events.randomize_rigid_body_mass_event = None
+            # print(f"[INFO] Mass randomization disabled for consistent testing")
     else:
         print("[WARNING] Mass randomization event not found in environment config.")
     
-    # Set fixed target position for hover test
+    # Set fixed target position for hover test (unless random targets enabled)
     # Modify the command configuration to use a fixed target
     if hasattr(env_cfg, 'commands') and hasattr(env_cfg.commands, 'position_command'):
-        env_cfg.commands.position_command.fixed_target_positions = [
-            0.0, 0.0, args_cli.hover_height, 0.0  # x, y, z, yaw
-        ]
-        env_cfg.commands.position_command.resampling_time_range = (1000.0, 1000.0)  # Don't resample
-        print(f"[INFO] Set fixed target position: (0.0, 0.0, {args_cli.hover_height})")
+        if args_cli.random_targets:
+            # Enable random target sampling by setting fixed_target_positions to None
+            env_cfg.commands.position_command.fixed_target_positions = None
+            env_cfg.commands.position_command.resampling_time_range = (3.0, 3.0)  
+            print(f"[INFO] Random target sampling enabled (will resample periodically)")
+        else:
+            # Set fixed target position for hover test
+            env_cfg.commands.position_command.fixed_target_positions = [
+                0.0, 0.0, args_cli.hover_height, 0.0  # x, y, z, yaw
+            ]
+            env_cfg.commands.position_command.resampling_time_range = (1000.0, 1000.0)  # Don't resample
+            print(f"[INFO] Set fixed target position: (0.0, 0.0, {args_cli.hover_height})")
     
     agent_cfg: RslRlOnPolicyRunnerCfg = cli_args.parse_rsl_rl_cfg(args_cli.task, args_cli)
     
@@ -212,7 +222,10 @@ def main():
     if hasattr(command_manager, '_terms') and 'position_command' in command_manager._terms:
         pos_cmd_term = command_manager._terms['position_command']
         target_pos = pos_cmd_term.command[:, :3]  # Get [x, y, z] from command
-        print(f"[INFO] Command manager target position: {target_pos[0].cpu().numpy()}")
+        if args_cli.random_targets:
+            print(f"[INFO] Random targets enabled - initial target: {target_pos[0].cpu().numpy()}")
+        else:
+            print(f"[INFO] Fixed target position: {target_pos[0].cpu().numpy()}")
     else:
         target_pos = torch.tensor([[0.0, 0.0, args_cli.hover_height]], device=env.unwrapped.device)
         print(f"[WARNING] Could not access command manager, using default target")
@@ -222,7 +235,9 @@ def main():
     print(f"{'='*80}")
     if args_cli.config:
         print(f"Configuration File: {args_cli.config}")
-    print(f"Target Position: {target_pos[0].cpu().numpy()}")
+    print(f"Target Mode: {'Random Sampling' if args_cli.random_targets else f'Fixed at (0.0, 0.0, {args_cli.hover_height})'}")
+    if not args_cli.random_targets:
+        print(f"Target Position: {target_pos[0].cpu().numpy()}")
     print(f"Test Duration: {args_cli.test_duration}s")
     print(f"Hover Height: {args_cli.hover_height}m")
     print(f"Real-time Mode: {args_cli.real_time}")

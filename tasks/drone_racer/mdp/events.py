@@ -132,6 +132,104 @@ def randomize_body_mass_only(
     asset.root_physx_view.set_inertias(inertias, env_ids)
 
 
+def randomize_drone_mass_inertia(
+    env: ManagerBasedEnv,
+    env_ids: torch.Tensor | None,
+    asset_cfg_name: str = "robot",
+    body_name: str = "body",
+    mass_scale_range: tuple[float, float] = (0.95, 1.05),
+    physics_config = None,
+):
+    """Randomize drone body mass and inertia with sim2sim transfer in mind.
+    
+    Sets the base mass and inertia from a physics configuration, then applies
+    small random scaling for domain randomization. Only modifies the specified body,
+    not affecting other bodies like propellers.
+    
+    IMPORTANT: Inertia is scaled proportionally with mass (I ∝ m) to maintain
+    physical correctness. Both mass and inertia use the same scaling factor from
+    mass_scale_range.
+    
+    Args:
+        env: The environment instance
+        env_ids: Environment IDs to randomize (None = all envs)
+        asset_cfg_name: Name of the asset (default: "robot")
+        body_name: Name of the body to randomize (default: "body")
+        mass_scale_range: Tuple of (min_scale, max_scale) for mass and inertia randomization
+        physics_config: Physics configuration object with mass, ixx, iyy, izz attributes
+                       If None, uses X500_CONFIG from config/x500_config.py
+    """
+    # Import default config if not provided
+    if physics_config is None:
+        from ..config.x500_config import X500_CONFIG
+        physics_config = X500_CONFIG
+    
+    # Get the robot asset
+    asset: Articulation = env.scene[asset_cfg_name]
+    
+    # Resolve environment ids
+    if env_ids is None:
+        env_ids = torch.arange(env.scene.num_envs, device="cpu")
+    else:
+        env_ids = env_ids.cpu()
+    
+    # Find the body index by name
+    try:
+        body_idx = asset.body_names.index(body_name)
+    except ValueError:
+        print(f"[ERROR] Body name '{body_name}' not found in {asset.body_names}")
+        return
+    
+    # Read base parameters from config
+    base_mass = physics_config.mass  # kg
+    base_inertia_diag = torch.tensor([
+        physics_config.ixx,
+        physics_config.iyy,
+        physics_config.izz
+    ], device="cpu")  # kg·m²
+    
+    # Sample random scales for mass (will be used for both mass and inertia to maintain I ∝ m)
+    mass_min, mass_max = mass_scale_range
+    mass_scales = torch.rand(len(env_ids), device="cpu") * (mass_max - mass_min) + mass_min
+    
+    # Get current masses and inertias
+    masses = asset.root_physx_view.get_masses()
+    inertias = asset.root_physx_view.get_inertias().clone()  # Clone to avoid modifying original
+    
+    # Set masses and inertias for each environment (only for the specified body)
+    for i, env_id in enumerate(env_ids):
+        # Set mass from config with random scale
+        new_mass = base_mass * mass_scales[i]
+        masses[env_id, body_idx] = new_mass
+        
+        # Set inertia from config with the same random scale (I ∝ m)
+        # Apply the same scaling to maintain physical correctness
+        new_inertia = base_inertia_diag * mass_scales[i]
+        
+        # Set the diagonal elements of the inertia tensor
+        # Inertia tensor format: [Ixx, Ixy, Ixz, Iyx, Iyy, Iyz, Izx, Izy, Izz]
+        inertias[env_id, body_idx, 0] = new_inertia[0]  # Ixx
+        inertias[env_id, body_idx, 4] = new_inertia[1]  # Iyy
+        inertias[env_id, body_idx, 8] = new_inertia[2]  # Izz
+        # Off-diagonal elements remain 0 (assuming principal axes)
+        inertias[env_id, body_idx, 1] = 0.0  # Ixy
+        inertias[env_id, body_idx, 2] = 0.0  # Ixz
+        inertias[env_id, body_idx, 3] = 0.0  # Iyx
+        inertias[env_id, body_idx, 5] = 0.0  # Iyz
+        inertias[env_id, body_idx, 6] = 0.0  # Izx
+        inertias[env_id, body_idx, 7] = 0.0  # Izy
+    
+    # Set only masses and inertias back to simulation (only for env_ids)
+    asset.root_physx_view.set_masses(masses, env_ids)
+    asset.root_physx_view.set_inertias(inertias, env_ids)
+    
+    # Print info for first environment only
+    if 0 in env_ids:
+        print(f"[Drone Domain Randomization] Body '{body_name}' mass set to {masses[0, body_idx]:.4f} kg")
+        print(f"[Drone Domain Randomization] Inertia diag: [{inertias[0, body_idx, 0]:.6f}, "
+              f"{inertias[0, body_idx, 1]:.6f}, {inertias[0, body_idx, 2]:.6f}] kg·m²")
+
+
 # 导入域随机化函数
 try:
     from .domain_randomization_events import (
