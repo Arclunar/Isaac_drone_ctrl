@@ -61,6 +61,77 @@ def reset_after_prev_gate(
     asset.write_root_velocity_to_sim(velocities, env_ids=env_ids)
 
 
+def randomize_body_mass_only(
+    env: ManagerBasedEnv,
+    env_ids: torch.Tensor | None,
+    asset_cfg_name: str,
+    mass_range: tuple[float, float],
+    body_name: str = "body",
+):
+    """Randomize specific body component mass and inertia, not affecting other bodies.
+    
+    This function directly manipulates the mass and inertia arrays to avoid Isaac Lab's
+    randomize_rigid_body_mass affecting all bodies despite body_names filter.
+    
+    The inertia is scaled proportionally to the mass change, following the physics relationship:
+    I_new = I_default * (m_new / m_default)
+    
+    Args:
+        env: The environment instance
+        env_ids: Environment IDs to randomize (None = all envs)
+        asset_cfg_name: Name of the asset (default: "robot")
+        mass_range: Tuple of (min_mass, max_mass) in kg
+        body_name: Name of the body to randomize (default: "body")
+    """
+    # Get the robot asset
+    asset: Articulation = env.scene[asset_cfg_name]
+    
+    # Resolve environment ids
+    if env_ids is None:
+        env_ids = torch.arange(env.scene.num_envs, device="cpu")
+    else:
+        env_ids = env_ids.cpu()
+    
+    # Find the body index by name
+    try:
+        body_idx = asset.body_names.index(body_name)
+    except ValueError:
+        print(f"[ERROR] Body name '{body_name}' not found in {asset.body_names}")
+        return
+    
+    # Get current masses
+    masses = asset.root_physx_view.get_masses()
+    
+    # Get default mass for computing inertia ratio
+    default_masses = asset.data.default_mass
+    
+    # Sample random mass for the body component
+    mass_min, mass_max = mass_range
+    new_masses = torch.rand(len(env_ids), device="cpu") * (mass_max - mass_min) + mass_min
+    
+    # Only modify the specified body component
+    for i, env_id in enumerate(env_ids):
+        masses[env_id, body_idx] = new_masses[i]
+    
+    # Set masses back to simulation
+    asset.root_physx_view.set_masses(masses, env_ids)
+    
+    # Recompute and set inertia tensors proportionally
+    # Following Isaac Lab's approach: I_new = I_default * (m_new / m_default)
+    inertias = asset.root_physx_view.get_inertias()
+    default_inertias = asset.data.default_inertia
+    
+    for i, env_id in enumerate(env_ids):
+        # Compute mass ratio for the body
+        mass_ratio = new_masses[i] / default_masses[env_id, body_idx]
+        
+        # Scale inertia proportionally (inertia has shape: num_envs x num_bodies x 9)
+        inertias[env_id, body_idx] = default_inertias[env_id, body_idx] * mass_ratio
+    
+    # Set inertias back to simulation
+    asset.root_physx_view.set_inertias(inertias, env_ids)
+
+
 # 导入域随机化函数
 try:
     from .domain_randomization_events import (

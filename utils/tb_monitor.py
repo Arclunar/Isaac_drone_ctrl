@@ -13,7 +13,7 @@ from datetime import datetime
 import glob
 
 
-def find_latest_log_dir(base_dir="./logs", pattern="**/drone_racer/*"):
+def find_latest_log_dir(base_dir="./logs", pattern="**/drone_pos_ctrl/*"):
     """
     查找最新的日志目录
 
@@ -56,7 +56,7 @@ def find_latest_log_dir(base_dir="./logs", pattern="**/drone_racer/*"):
     return latest_dir
 
 
-def list_all_log_dirs(base_dir="./logs", pattern="**/drone_racer/*", limit=10):
+def list_all_log_dirs(base_dir="./logs", pattern="**/drone_pos_ctrl/*", limit=10):
     """
     列出所有可用的日志目录
 
@@ -98,7 +98,7 @@ def list_all_log_dirs(base_dir="./logs", pattern="**/drone_racer/*", limit=10):
         print(f"  ... 还有 {len(log_dirs) - limit} 个目录")
 
 
-def get_log_dirs_by_type(base_dir="./logs", pattern="**/drone_racer/*"):
+def get_log_dirs_by_type(base_dir="./logs", pattern="**/drone_pos_ctrl/*"):
     """
     按类型分组获取日志目录
 
@@ -144,7 +144,7 @@ def get_log_dirs_by_type(base_dir="./logs", pattern="**/drone_racer/*"):
     return log_groups
 
 
-def cleanup_old_logs(base_dir="./logs", pattern="**/drone_racer/*", keep_count=1, dry_run=False, force=False):
+def cleanup_old_logs(base_dir="./logs", pattern="**/drone_pos_ctrl/*", keep_count=1, dry_run=False, force=False):
     """
     清理旧日志，保留每组最新的N个日志目录
 
@@ -338,8 +338,8 @@ def main():
     parser.add_argument(
         "--pattern",
         type=str,
-        default="**/drone_racer/*",
-        help="日志目录匹配模式 (默认: **/drone_racer/*)"
+        default="**/drone_pos_ctrl/*",
+        help="日志目录匹配模式 (默认: **/drone_pos_ctrl/*)"
     )
 
     parser.add_argument(

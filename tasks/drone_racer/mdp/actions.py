@@ -47,7 +47,8 @@ class ControlAction(ActionTerm):
 
         # 初始化各种张量变量
         self._elapsed_time = torch.zeros(self.num_envs, 1, device=self.device)  # 经过的时间
-        self._raw_actions = torch.zeros(self.num_envs, 4, device=self.device)  # 原始动作
+        self._raw_actions = torch.zeros(self.num_envs, 4, device=self.device)  # 原始动作 (未clamp)
+        self._clamped_actions = torch.zeros(self.num_envs, 4, device=self.device)  # Clamped actions
         self._processed_actions = torch.zeros(self.num_envs, 4, device=self.device)  # 处理后的动作
         self._thrust = torch.zeros(self.num_envs, 1, 3, device=self.device)  # 推力
         self._moment = torch.zeros(self.num_envs, 1, 3, device=self.device)  # 力矩
@@ -97,6 +98,20 @@ class ControlAction(ActionTerm):
         # 设置油门限制
         self._throttle_min = float(self.cfg.throttle_limits[0])
         self._throttle_max = float(self.cfg.throttle_limits[1])
+        
+        # Store intermediate values for debugging/monitoring
+        self._throttle_frac = torch.zeros(self.num_envs, 1, dtype=self._raw_actions.dtype, device=self.device)
+        self._total_thrust = torch.zeros(self.num_envs, 1, dtype=self._raw_actions.dtype, device=self.device)
+        self._desired_rates = torch.zeros(self.num_envs, 3, dtype=self._raw_actions.dtype, device=self.device)
+        
+        # Store wrench and motor speed information (expected vs actual)
+        self._wrench_cmd = torch.zeros(self.num_envs, 4, dtype=self._raw_actions.dtype, device=self.device)  # [thrust, roll_torque, pitch_torque, yaw_torque]
+        self._omega_ref = torch.zeros(self.num_envs, 4, dtype=self._raw_actions.dtype, device=self.device)  # Expected motor speeds
+        self._omega_real = torch.zeros(self.num_envs, 4, dtype=self._raw_actions.dtype, device=self.device)  # Actual motor speeds after motor model
+        
+        # Store previous actions for action rate penalty
+        self._previous_actions = torch.zeros_like(self._raw_actions)
+        self._has_previous_action = False
 
     """
     Properties.
@@ -114,6 +129,82 @@ class ControlAction(ActionTerm):
     @property
     def processed_actions(self) -> torch.Tensor:
         return self._processed_actions
+    
+    @property
+    def clamped_actions(self) -> torch.Tensor:
+        """Actions after clamping to [-1, 1]."""
+        return self._clamped_actions
+    
+    @property
+    def throttle_frac(self) -> torch.Tensor:
+        """Throttle fraction [0, 1] after processing."""
+        return self._throttle_frac
+    
+    @property
+    def total_thrust(self) -> torch.Tensor:
+        """Total thrust command in Newtons."""
+        return self._total_thrust
+    
+    @property
+    def desired_rates(self) -> torch.Tensor:
+        """Desired body rates in rad/s (only for body_rate mode)."""
+        return self._desired_rates
+    
+    @property
+    def rate_error(self) -> torch.Tensor:
+        """Body rate error in rad/s (current - desired, only for body_rate mode)."""
+        if self._body_rate_controller is not None and hasattr(self._body_rate_controller, '_last_rate_error'):
+            return self._body_rate_controller._last_rate_error
+        return torch.zeros(self.num_envs, 3, dtype=self._raw_actions.dtype, device=self.device)
+    
+    @property
+    def wrench_applied(self) -> torch.Tensor:
+        """Applied wrench vector in body frame [thrust, Tx, Ty, Tz].
+        
+        Returns:
+            Tensor of shape (num_envs, 4) containing [thrust(N), roll_torque, pitch_torque, yaw_torque] (N·m)
+        """
+        # Combine thrust (Z-component of force) and torques
+        thrust = self._thrust[:, 0, 2:3]  # Shape: (num_envs, 1)
+        torques = self._moment[:, 0, :]   # Shape: (num_envs, 3)
+        return torch.cat([thrust, torques], dim=1)  # Shape: (num_envs, 4)
+    
+    @property
+    def wrench_cmd(self) -> torch.Tensor:
+        """Commanded wrench before motor model [thrust, Tx, Ty, Tz].
+        
+        Returns:
+            Tensor of shape (num_envs, 4) containing [thrust(N), roll_torque, pitch_torque, yaw_torque] (N·m)
+        """
+        return self._wrench_cmd
+    
+    @property
+    def motor_omega_ref(self) -> torch.Tensor:
+        """Expected motor speeds before motor model in rad/s.
+        
+        Returns:
+            Tensor of shape (num_envs, 4) containing expected motor speeds [motor1, motor2, motor3, motor4]
+        """
+        return self._omega_ref
+    
+    @property
+    def motor_omega_real(self) -> torch.Tensor:
+        """Actual motor speeds after motor model in rad/s.
+        
+        Returns:
+            Tensor of shape (num_envs, 4) containing actual motor speeds [motor1, motor2, motor3, motor4]
+        """
+        return self._omega_real
+    
+    @property
+    def previous_actions(self) -> torch.Tensor:
+        """Previous actions (for action rate penalty)."""
+        return self._previous_actions
+    
+    @property
+    def has_previous_action(self) -> bool:
+        """Whether previous action is available."""
+        return self._has_previous_action
 
     @property
     def has_debug_vis_implementation(self) -> bool:
@@ -125,35 +216,62 @@ class ControlAction(ActionTerm):
 
     def process_actions(self, actions: torch.Tensor):
 
-        # 保存原始动作并限制在[-1.0, 1.0]范围内
-        self._raw_actions[:] = actions
-        clamped = self._raw_actions.clamp_(-1.0, 1.0)
+        # 保存上一次的 action（在更新之前）
+        if self._has_previous_action:
+            self._previous_actions[:] = self._raw_actions.clone()
+        else:
+            # 第一次调用时，previous_actions 初始化为当前 actions
+            self._previous_actions[:] = actions
+            self._has_previous_action = True
+
+        # 保存原始动作（未clamp）和限制后的动作
+        self._raw_actions[:] = actions  # Keep unclamped for penalty calculation
+        clamped = actions.clamp(-1.0, 1.0)  # Clamp without modifying raw_actions
+        self._clamped_actions[:] = clamped
 
         # 根据控制模式处理动作
         if self._control_mode == "motor":
             # 直接映射到电机转速
             mapped = (clamped + 1.0) / 2.0
             omega_ref = self.cfg.omega_max * mapped
+            # Store wrench_cmd as zeros for motor mode (no wrench command in this mode)
+            self._wrench_cmd[:] = 0.0
         else:
             throttle_cmd = clamped[:, 0]
             throttle_frac = (throttle_cmd + 1.0) * 0.5
             throttle_frac = throttle_frac.clamp(0.0, 1.0)
-            throttle_frac = self._throttle_min + throttle_frac * (self._throttle_max - self._throttle_min)
-            total_thrust = throttle_frac * self._total_thrust_max
+            throttle_frac_scaled = self._throttle_min + throttle_frac * (self._throttle_max - self._throttle_min)
+            self._throttle_frac[:] = throttle_frac_scaled.unsqueeze(-1) if throttle_frac_scaled.dim() == 1 else throttle_frac_scaled
+            
+            total_thrust = throttle_frac_scaled * self._total_thrust_max
+            self._total_thrust[:] = total_thrust.unsqueeze(-1) if total_thrust.dim() == 1 else total_thrust
 
             desired_rates = clamped[:, 1:] * self._max_body_rate
+            self._desired_rates[:] = desired_rates
+            
             current_rates = self._robot.data.root_ang_vel_b
             if self._body_rate_controller is None:
                 raise RuntimeError("Body-rate controller not initialised.")
             torque_cmd = self._body_rate_controller.compute(current_rates, desired_rates)
             wrench_cmd = torch.cat([total_thrust.unsqueeze(1), torque_cmd], dim=1)
+            
+            # Store wrench command (before motor model)
+            self._wrench_cmd[:] = wrench_cmd
+            
             omega_ref = self._allocation.omega_from_wrench(wrench_cmd, clamp=(0.0, self._max_motor_thrust_value))
 
             log(self._env, ["throttle_cmd"], total_thrust.unsqueeze(1))
             log(self._env, ["rate_cmd_x", "rate_cmd_y", "rate_cmd_z"], desired_rates)
             log(self._env, ["torque_cmd_x", "torque_cmd_y", "torque_cmd_z"], torque_cmd)
 
+        # Store expected motor speeds (before motor model)
+        self._omega_ref[:] = omega_ref
+        
         omega_real = self._motor.compute(omega_ref)
+        
+        # Store actual motor speeds (after motor model)
+        self._omega_real[:] = omega_real
+        
         self._processed_actions = self._allocation.compute(omega_real)
 
         # 记录调试信息
@@ -177,6 +295,11 @@ class ControlAction(ActionTerm):
         self._raw_actions[env_ids] = 0.0
         self._processed_actions[env_ids] = 0.0
         self._elapsed_time[env_ids] = 0.0
+        self._previous_actions[env_ids] = 0.0
+        
+        # Reset previous action flag for all envs if resetting all
+        if len(env_ids) == self.num_envs:
+            self._has_previous_action = False
 
         self._motor.reset(env_ids)
         self._robot.reset(env_ids)
@@ -200,7 +323,7 @@ class ControlActionCfg(ActionTermCfg):
 
     asset_name: str = "robot"
     """Name of the asset in the environment for which the commands are generated."""
-    arm_length: float = 0.035
+    arm_length: float = 0.35
     """Length of the arms of the drone in meters."""
     drag_coef: float = 1.5e-9
     """Drag torque coefficient."""
@@ -212,7 +335,8 @@ class ControlActionCfg(ActionTermCfg):
     """Maximum angular velocity of the drone motors in rad/s.
     Calculated with 1950KV motor, with 6S LiPo battery with 4.2V per cell.
     1950 * 6 * 4.2 = 49,140 RPM ~= 5145 rad/s."""
-    taus: list[float] = (0.0001, 0.0001, 0.0001, 0.0001)
+    # taus: list[float] = (0.0001, 0.0001, 0.0001, 0.0001)
+    taus: list[float] = (0.0125, 0.0125, 0.0125, 0.0125)
     """Time constants for each motor."""
     init: list[float] = (2572.5, 2572.5, 2572.5, 2572.5)
     """Initial angular velocities for each motor in rad/s."""
@@ -224,11 +348,12 @@ class ControlActionCfg(ActionTermCfg):
     """Flag to determine if motor delay is bypassed."""
     control_mode: str = "body_rate"
     """Control strategy: 'motor' for direct rotor commands, 'body_rate' for throttle + rate commands."""
-    rate_gains: tuple[float, float, float] = (0.02, 0.02, 0.01)
+    rate_gains: tuple[float, float, float] = (2.0, 2.0, 0.05)
     """Proportional gains used by the body-rate controller."""
-    max_body_rate: tuple[float, float, float] = (10.0, 10.0, 5.0)
+    max_body_rate: tuple[float, float, float] = (1.5, 1.5, 1.0)
     """Maximum absolute commanded body rates in rad/s."""
     throttle_limits: tuple[float, float] = (0.0, 1.0)
     """Throttle fraction limits applied after action mapping."""
+    # no use    
     body_inertia: tuple[float, float, float] = (0.003, 0.003, 0.006)
     """Diagonal inertia values (kg·m²) used in the body-rate controller."""

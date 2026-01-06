@@ -32,6 +32,10 @@ class BodyRateController:
         self._rate_gains = gains_tensor.expand(num_envs, -1)
         self._inertia = inertia_tensor.expand(num_envs, -1)
         self._max_body_rates = max_rates_tensor.expand(num_envs, -1)
+        
+        # Store intermediate values for debugging/monitoring
+        self._last_desired_rates = torch.zeros(num_envs, 3, dtype=dtype, device=device)
+        self._last_clamped_rates = torch.zeros(num_envs, 3, dtype=dtype, device=device)
 
     def compute(self, current_rates: torch.Tensor, desired_rates: torch.Tensor) -> torch.Tensor:
         """Return body torque command for the given desired angular rates."""
@@ -39,7 +43,20 @@ class BodyRateController:
             raise ValueError("current_rates and desired_rates must have the same shape.")
 
         desired_clamped = torch.clamp(desired_rates, -self._max_body_rates, self._max_body_rates)
-        rate_error = current_rates - desired_clamped
-        feedforward = torch.cross(current_rates, self._inertia * current_rates, dim=1)
-        torque = -self._rate_gains * rate_error + feedforward
+        
+        # Save intermediate values
+        self._last_desired_rates[:] = desired_rates
+        self._last_clamped_rates[:] = desired_clamped
+        
+        rate_error =  desired_clamped - current_rates
+        self._last_rate_error = rate_error.clone()
+        
+        # feedforward = torch.cross(current_rates, self._inertia * current_rates, dim=1)
+        # torque = -self._rate_gains * rate_error + feedforward
+
+        # Without gyroscopic feedforward term
+        torque = self._rate_gains * rate_error
+
+        # just a test , open loop control
+        # torque = self._rate_gains * desired_clamped
         return torque

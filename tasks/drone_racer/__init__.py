@@ -51,3 +51,25 @@ gym.register(
         "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_pos_ctrl_cfg:DronePosCtrlPPORunnerCfg",
     },
 )
+
+gym.register(
+    id="Isaac-Drone-PX4-Control-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.drone_px4_ctrl_env_cfg:DronePX4ControlEnvCfg",
+        "skrl_cfg_entry_point": f"{agents.__name__}:skrl_px4_ctrl_cfg.yaml",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_px4_ctrl_cfg:DronePX4CtrlPPORunnerCfg",
+    },
+)
+
+gym.register(
+    id="Isaac-Drone-PX4-Control-Play-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.drone_px4_ctrl_env_cfg:DronePX4ControlEnvCfg_PLAY",
+        "skrl_cfg_entry_point": f"{agents.__name__}:skrl_px4_ctrl_cfg.yaml",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_px4_ctrl_cfg:DronePX4CtrlPPORunnerCfg",
+    },
+)

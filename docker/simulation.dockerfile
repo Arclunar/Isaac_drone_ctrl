@@ -23,12 +23,6 @@ ENV ISAACSIM_VERSION=${ISAACSIM_VERSION} \
     CYCLONEDDS_URI=${DOCKER_USER_HOME}/.ros/cyclonedds.xml \
     ISAACSIM_PATH=${ISAACLAB_PATH}/_isaac_sim \
     OMNI_KIT_ALLOW_ROOT=1 \
-    http_proxy=http://127.0.0.1:8889 \
-    https_proxy=http://127.0.0.1:8889 \
-    HTTP_PROXY=http://127.0.0.1:8889 \
-    HTTPS_PROXY=http://127.0.0.1:8889 \
-    no_proxy=localhost,127.0.0.1,::1 \
-    NO_PROXY=localhost,127.0.0.1,::1 \
     NVIDIA_VISIBLE_DEVICES=all \
     NVIDIA_DRIVER_CAPABILITIES=all
 

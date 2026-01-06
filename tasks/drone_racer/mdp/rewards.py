@@ -214,69 +214,6 @@ def distance_reward(
     return reward
 
 
-def reach_target_reward(
-    env: ManagerBasedRLEnv,
-    command_name: str,
-    tolerance: float = 1.5,
-    progress_scale: float = 1.0,
-    exponential_scale: float = 3.0,
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-) -> torch.Tensor:
-    """Improved reward for reaching target position with smooth transition.
-
-    Phase 1 (outside tolerance): Rewards progress towards target (getting closer)
-    Phase 2 (inside tolerance): Exponential reward that grows rapidly as drone gets closer
-    The two phases smoothly connect at the tolerance boundary.
-
-    Args:
-        env: Environment
-        command_name: Command name
-        tolerance: Distance threshold to switch from progress to exponential reward (meters)
-        progress_scale: Scaling factor for progress reward (default: 1.0)
-        exponential_scale: Scaling factor for exponential reward, higher = faster growth (default: 3.0)
-        asset_cfg: Asset configuration
-
-    Returns:
-        Reward value that encourages approaching and reaching target
-    """
-    # extract the used quantities
-    asset: RigidObject = env.scene[asset_cfg.name]
-
-    # get target position and current/previous position
-    target_pos = env.command_manager.get_term(command_name).command[:, :3]
-    current_pos = asset.data.root_pos_w
-    previous_pos = env.command_manager.get_term(command_name).previous_pos
-
-    # calculate distances
-    current_distance = torch.norm(current_pos - target_pos, dim=1)
-    previous_distance = torch.norm(previous_pos - target_pos, dim=1)
-
-    # Phase 1: Progress reward (reward for getting closer)
-    progress = previous_distance - current_distance  # positive when getting closer
-    progress_reward = progress_scale * progress
-
-    # Phase 2: Exponential reward (rapidly increasing as distance decreases)
-    # Use exp(-k*d) where k is exponential_scale/tolerance for smooth connection
-    exponential_reward = torch.exp(-exponential_scale * current_distance / tolerance)
-    
-    # Calculate the baseline value at tolerance boundary for smooth connection
-    # At distance = tolerance, exponential reward = exp(-exponential_scale)
-    baseline_at_boundary = torch.exp(torch.tensor(-exponential_scale, device=current_distance.device))
-    
-    # Shift exponential reward to start from 0 at tolerance boundary
-    # and scale to match progress reward magnitude
-    shifted_exponential = (exponential_reward - baseline_at_boundary) * progress_scale * tolerance
-
-    # Combine: use progress reward outside tolerance, exponential inside
-    in_tolerance = current_distance < tolerance
-    reward = torch.where(
-        in_tolerance,
-        shifted_exponential,
-        progress_reward
-    )
-
-    return reward
-
 
 def velocity_penalty(
     env: ManagerBasedRLEnv,
@@ -303,40 +240,6 @@ def velocity_penalty(
     # use ReLU function, penalty starts when speed exceeds max_vel
     penalty = torch.clamp(vel_magnitude - max_vel, min=0.0)
 
-    return penalty
-
-
-
-def action_change_penalty(
-    env: ManagerBasedRLEnv,
-    squared: bool = False,
-) -> torch.Tensor:
-    """Action change penalty to reduce jittering and encourage smooth control.
-
-    Penalizes large changes between consecutive actions to reduce oscillations
-    and encourage smoother control inputs.
-
-    Args:
-        env: Environment
-        weight: Weight factor for the penalty (default: 1.0)
-
-    Returns:
-        Penalty based on the L2 norm of action changes
-    """
-    current_action = env.action_manager.action
-    if hasattr(env.action_manager, 'previous_action'):
-        action_change = current_action - env.action_manager.previous_action
-        if squared:
-            penalty = torch.sum(action_change ** 2, dim=1)
-        else:
-            penalty = torch.norm(action_change, dim=1)
-    else:
-        # If no previous action stored, return zero penalty
-        penalty = torch.zeros(current_action.shape[0], device=current_action.device)
-        env.action_manager.previous_action = current_action.clone()
-
-    # Store current action for next step
-    env.action_manager.previous_action = current_action.clone()
     return penalty
 
 
@@ -389,47 +292,6 @@ def excess_tilt_penalty(
     penalty = excess_tilt * excess_tilt
 
     return penalty
-
-def angular_acceleration_penalty(
-    env: ManagerBasedRLEnv,
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-) -> torch.Tensor:
-    """Penalty based on angular acceleration (change in angular velocity).
-
-    This penalizes sudden changes in rotation rate, encouraging smooth
-    rotational movements and reducing jerkiness.
-
-    Args:
-        env: Environment
-        asset_cfg: Asset configuration
-
-    Returns:
-        Penalty value based on angular acceleration magnitude
-    """
-    # extract the used quantities
-    asset: RigidObject = env.scene[asset_cfg.name]
-
-    # get current and previous angular velocity
-    current_ang_vel = asset.data.root_ang_vel_b
-
-    # get previous angular velocity from history if available
-    # Note: This requires the environment to store previous angular velocity
-    # If not available, we can use a simple approximation
-    if hasattr(env, '_prev_ang_vel'):
-        prev_ang_vel = env._prev_ang_vel
-    else:
-        # Initialize storage for next step
-        prev_ang_vel = torch.zeros_like(current_ang_vel)
-
-    # Store current for next step
-    env._prev_ang_vel = current_ang_vel.clone()
-
-    # Calculate angular acceleration (change in angular velocity)
-    dt = env.cfg.sim.dt * env.cfg.decimation
-    ang_acceleration = (current_ang_vel - prev_ang_vel) / dt
-
-    # Return L2 norm of angular acceleration
-    return torch.norm(ang_acceleration, dim=1)
 
 
 def yaw_alignment_reward(
@@ -555,38 +417,66 @@ def reach_target_yaw_combined_reward(
     return combined_reward
 
 
-def position_error_penalty(
-    env: ManagerBasedRLEnv,
-    command_name: str,
-    max_distance: float = 1.0,
-    exponential: bool = True,
-) -> torch.Tensor:
-    """Penalty based on distance from target position.
-
+def action_rate_l2(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Penalize large differences between consecutive actions using L2 norm.
+    
+    This encourages smooth control by penalizing rapid changes in action commands.
+    
     Args:
-        env: Environment
-        command_name: Command name for target position
-        max_distance: Maximum distance for linear penalty scaling
-        exponential: Whether to use exponential scaling for penalty
-
+        env: The RL environment.
+        
     Returns:
-        Penalty value (higher when farther from target)
+        Penalty based on the squared L2 norm of action differences.
     """
-    # extract the used quantities
-    asset: RigidObject = env.scene[SceneEntityCfg("robot").name]
-
-    # get target position and current position
-    target_pos = env.command_manager.get_term(command_name).command[:, :3]
-    current_pos = asset.data.root_pos_w
-
-    # calculate distance
-    distance = torch.norm(current_pos - target_pos, dim=1)
-
-    if exponential:
-        # Exponential penalty that grows with distance
-        penalty = torch.exp(distance / max_distance) - 1.0
+    # Get the action term - assumes there's a control action term
+    action_term_names = list(env.action_manager._terms.keys())
+    if not action_term_names:
+        return torch.zeros(env.num_envs, device=env.device)
+    
+    # Get the first action term (usually "control_action")
+    action_term = env.action_manager._terms[action_term_names[0]]
+    
+    # Check if action term has previous_actions attribute
+    if hasattr(action_term, 'has_previous_action') and action_term.has_previous_action:
+        current_action = action_term.raw_actions
+        previous_action = action_term.previous_actions
+        action_diff = current_action - previous_action
+        # Return squared L2 norm: sum of squared differences
+        return torch.sum(torch.square(action_diff), dim=1)
     else:
-        # Linear penalty scaled by max_distance
-        penalty = distance / max_distance
+        # First step: no previous action, return zero penalty
+        return torch.zeros(env.num_envs, device=env.device)
 
-    return penalty
+
+def action_limit_penalty(env: ManagerBasedRLEnv, threshold: float = 1.0) -> torch.Tensor:
+    """Penalize actions that exceed the specified threshold.
+    
+    This encourages the policy to keep actions within the valid range [-threshold, threshold].
+    The penalty is based on how much the action exceeds the threshold.
+    
+    Args:
+        env: The RL environment.
+        threshold: The maximum allowed absolute value for actions (default: 1.0).
+        
+    Returns:
+        Penalty based on how much actions exceed the threshold.
+    """
+    # Get the action term
+    action_term_names = list(env.action_manager._terms.keys())
+    if not action_term_names:
+        return torch.zeros(env.num_envs, device=env.device)
+    
+    # Get the first action term (usually "control_action")
+    action_term = env.action_manager._terms[action_term_names[0]]
+    
+    # Get raw actions before clamping
+    actions = action_term.raw_actions
+    
+    # Calculate how much each action exceeds the threshold
+    # For actions > threshold: (action - threshold)^2
+    # For actions < -threshold: (action + threshold)^2
+    # For actions within [-threshold, threshold]: 0
+    excess = torch.clamp(torch.abs(actions) - threshold, min=0.0)
+    
+    # Return sum of squared excesses
+    return torch.sum(torch.square(excess), dim=1)

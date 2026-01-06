@@ -1,0 +1,57 @@
+# Test Angular Response Configuration File
+# This file contains parameters for the angular response test script
+
+# ============================================================================
+# Test Duration and Timing
+# ============================================================================
+test_duration: 600.0          # Test duration in seconds
+reset_interval: 10.0         # Time interval (seconds) for automatic reset
+
+# ============================================================================
+# Simulation Settings
+# ============================================================================
+hover_height: 1.5            # Hover height in meters
+real_time: true              # Run simulation in real-time
+disable_fabric: false        # Disable fabric and use USD I/O operations
+
+# ============================================================================
+# Logging and Performance
+# ============================================================================
+disable_logging: true        # Disable data logging to file (only use ROS2)
+disable_stats: true          # Disable statistics collection for better performance
+rt_max_warnings: 10          # Maximum number of real-time warnings to display (avoid spam)
+
+# ============================================================================
+# Mass Randomization
+# ============================================================================
+# Note: Mass randomization only applies to "body" components.
+# Other components (motors, propellers, etc.) are NOT randomized.
+# This ensures realistic domain randomization without affecting actuator dynamics.
+randomize_mass: false        # Enable mass randomization on reset
+mass_min: 0.4               # Minimum mass for randomization (kg)
+mass_max: 0.6               # Maximum mass for randomization (kg)
+
+# ============================================================================
+# Examples for different test scenarios:
+# ============================================================================
+
+# Scenario 1: No randomization (baseline test)
+# randomize_mass: false
+# mass_min: 0.607600
+# mass_max: 0.607600
+
+# Scenario 2: Light mass range
+# randomize_mass: true
+# mass_min: 0.4
+# mass_max: 0.5
+
+# Scenario 3: Heavy mass range
+# randomize_mass: true
+# mass_min: 0.6
+# mass_max: 0.8
+
+# Scenario 4: Wide range for robustness testing
+# randomize_mass: true
+# mass_min: 0.3
+# mass_max: 0.9
+# reset_interval: 5.0
