@@ -102,6 +102,100 @@ import tasks
 from test_utils import DataLogger, ROS2Manager, PhysicsInspector, MassRandomizer
 
 
+def parse_observation_terms(env_cfg):
+    """Parse observation terms from environment config to determine ROS2 publishing.
+    
+    Args:
+        env_cfg: Environment configuration
+        
+    Returns:
+        Dictionary mapping observation term names to their dimensions
+    """
+    obs_terms = {}
+    
+    # Access the policy observation group
+    if hasattr(env_cfg, 'observations') and hasattr(env_cfg.observations, 'policy'):
+        policy_cfg = env_cfg.observations.policy
+        
+        # Known observation term dimensions
+        obs_dim_map = {
+            'lin_vel_b': 3,
+            'proj_gravity_b': 3,
+            'ang_vel_b': 3,
+            'target_pos_b': 3,
+            'current_yaw_direction': 2,
+            'target_yaw_w': 2,
+            'actions': 4,
+            'attitude': 4,
+            'height': 1,
+            'position': 3,
+            'lin_vel': 3,
+            'ang_vel': 3,
+            'projected_gravity': 3,
+        }
+        
+        # Iterate through all attributes in policy config
+        current_index = 0
+        for attr_name in dir(policy_cfg):
+            # Skip private/magic methods and post_init
+            if attr_name.startswith('_') or attr_name == 'concatenate_terms' or attr_name == 'enable_corruption':
+                continue
+            
+            attr = getattr(policy_cfg, attr_name)
+            
+            # Check if it's an ObservationTermCfg
+            if hasattr(attr, 'func'):
+                # Get dimension from our map
+                dim = obs_dim_map.get(attr_name, None)
+                if dim is not None:
+                    obs_terms[attr_name] = {
+                        'index': current_index,
+                        'dim': dim
+                    }
+                    current_index += dim
+                    print(f"[INFO] Found observation term: {attr_name} (dim={dim}, index={obs_terms[attr_name]['index']})")
+    
+    return obs_terms
+
+
+def extract_observations_from_tensor(policy_obs, obs_terms):
+    """Extract observation components from policy observation tensor.
+    
+    Args:
+        policy_obs: Policy observation tensor (1D or 2D)
+        obs_terms: Dictionary of observation terms with indices and dimensions
+        
+    Returns:
+        Dictionary of observation components
+    """
+    obs_dict = {}
+    
+    # Mapping from config names to ROS2 topic names
+    name_map = {
+        'lin_vel_b': 'lin_vel',
+        'proj_gravity_b': 'projected_gravity',
+        'ang_vel_b': 'ang_vel',
+        'target_pos_b': 'target_pos_b',
+        'current_yaw_direction': 'current_yaw_direction',
+        'target_yaw_w': 'target_yaw_direction',
+        'actions': 'last_action',
+        'height': 'height',
+    }
+    
+    for term_name, term_info in obs_terms.items():
+        start_idx = term_info['index']
+        end_idx = start_idx + term_info['dim']
+        
+        # Extract tensor slice
+        obs_slice = policy_obs[start_idx:end_idx].cpu().numpy()
+        
+        # Map to ROS2 topic name
+        ros_name = name_map.get(term_name, term_name)
+        obs_dict[ros_name] = obs_slice
+    
+    return obs_dict
+
+
 def main():
     """Test angular velocity response."""
     
@@ -147,7 +241,7 @@ def main():
         if args_cli.random_targets:
             # Enable random target sampling by setting fixed_target_positions to None
             env_cfg.commands.position_command.fixed_target_positions = None
-            env_cfg.commands.position_command.resampling_time_range = (3.0, 3.0)  
+            env_cfg.commands.position_command.resampling_time_range = (7.0, 7.0)  
             print(f"[INFO] Random target sampling enabled (will resample periodically)")
         else:
             # Set fixed target position for hover test
@@ -198,6 +292,11 @@ def main():
     
     # Initialize data logger (optional)
     logger = DataLogger() if not args_cli.disable_logging else None
+    
+    # Parse observation terms from environment config
+    print(f"\n[INFO] Parsing observation configuration...")
+    obs_terms = parse_observation_terms(env_cfg)
+    print(f"[INFO] Total observation dimension: {sum(t['dim'] for t in obs_terms.values())}")
     
     # Reset environment
     obs, _ = env.get_observations()
@@ -389,6 +488,43 @@ def main():
                 try:
                     ros_manager.publish(commanded_rate, actual_rate, rate_error, action_raw, action_clamped, throttle_frac,
                                       wrench_cmd, wrench_applied, motor_omega_ref, motor_omega_real, sim_time)
+                    
+                    # Extract and publish observation vector components
+                    # Automatically parse observations from env config
+                    if obs is not None and len(obs.shape) >= 1:
+                        if timestep == 1:
+                            print(f"[DEBUG] obs shape: {obs.shape}")
+                            print(f"[DEBUG] obs type: {type(obs)}")
+                        
+                        # Extract observation from obs tensor
+                        policy_obs = obs[0] if len(obs.shape) > 1 else obs  # Handle both (batch, obs_dim) and (obs_dim,)
+                        
+                        if timestep == 1:
+                            print(f"[DEBUG] policy_obs shape: {policy_obs.shape}")
+                            print(f"[DEBUG] Expected obs dim: {sum(t['dim'] for t in obs_terms.values())}")
+                        
+                        # Validate observation dimension
+                        expected_dim = sum(t['dim'] for t in obs_terms.values())
+                        if policy_obs.shape[0] != expected_dim:
+                            if timestep == 1:
+                                print(f"[WARNING] Observation dimension mismatch: got {policy_obs.shape[0]}, expected {expected_dim}")
+                                print(f"[WARNING] Will attempt to extract available observations")
+                        
+                        # Automatically extract observations based on parsed config
+                        obs_dict = extract_observations_from_tensor(policy_obs, obs_terms)
+                        
+                        # Publish observation components
+                        ros_manager.publish_observation(obs_dict, sim_time)
+                        
+                        # Debug: Confirm publishing on first timestep
+                        if timestep == 1:
+                            print(f"[DEBUG] Published observation with {len(obs_dict)} components:")
+                            for key, value in obs_dict.items():
+                                print(f"  - {key}: shape={value.shape}, sample={value[:min(3, len(value))]}")
+                    else:
+                        if timestep == 1:
+                            print(f"[WARNING] obs is None or has invalid shape")
+                        
                 except Exception as e:
                     if timestep == 0:  # Only print first error
                         print(f"[WARNING] ROS2 publish error: {e}")

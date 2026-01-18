@@ -50,6 +50,15 @@ class AngularResponsePublisher(Node):
         self.motor_omega_ref_pub = self.create_publisher(Float64MultiArray, '/drone/motor_omega_ref', qos_profile)
         self.motor_omega_real_pub = self.create_publisher(Float64MultiArray, '/drone/motor_omega_real', qos_profile)
         
+        # Observation vector publishers (分组)
+        self.obs_lin_vel_pub = self.create_publisher(Float64MultiArray, '/drone/obs/lin_vel', qos_profile)
+        self.obs_projected_gravity_pub = self.create_publisher(Float64MultiArray, '/drone/obs/projected_gravity', qos_profile)
+        self.obs_ang_vel_pub = self.create_publisher(Float64MultiArray, '/drone/obs/ang_vel', qos_profile)
+        self.obs_current_yaw_pub = self.create_publisher(Float64MultiArray, '/drone/obs/current_yaw_direction', qos_profile)
+        self.obs_target_pos_pub = self.create_publisher(Float64MultiArray, '/drone/obs/target_pos_b', qos_profile)
+        self.obs_target_yaw_pub = self.create_publisher(Float64MultiArray, '/drone/obs/target_yaw_direction', qos_profile)
+        self.obs_last_action_pub = self.create_publisher(Float64MultiArray, '/drone/obs/last_action', qos_profile)
+        
         self.publish_count = 0
         self.get_logger().info('Angular response publisher initialized')
         self.get_logger().info(f'Publishing to topics (format: [timestamp, data...]):')
@@ -63,6 +72,14 @@ class AngularResponsePublisher(Node):
         self.get_logger().info(f'  /drone/wrench_applied - [time, thrust, Tx, Ty, Tz] (N, N·m, after motor model)')
         self.get_logger().info(f'  /drone/motor_omega_ref - [time, m1, m2, m3, m4] (rad/s, expected before motor model)')
         self.get_logger().info(f'  /drone/motor_omega_real - [time, m1, m2, m3, m4] (rad/s, actual after motor model)')
+        self.get_logger().info(f'Observation topics:')
+        self.get_logger().info(f'  /drone/obs/lin_vel - [time, vx, vy, vz] (body frame, m/s)')
+        self.get_logger().info(f'  /drone/obs/projected_gravity - [time, gx, gy, gz] (body frame)')
+        self.get_logger().info(f'  /drone/obs/ang_vel - [time, wx, wy, wz] (body frame, rad/s)')
+        self.get_logger().info(f'  /drone/obs/current_yaw_direction - [time, cos, sin] (world frame)')
+        self.get_logger().info(f'  /drone/obs/target_pos_b - [time, x, y, z] (body frame, m)')
+        self.get_logger().info(f'  /drone/obs/target_yaw_direction - [time, cos, sin] (world frame)')
+        self.get_logger().info(f'  /drone/obs/last_action - [time, throttle, roll, pitch, yaw]')
         self.get_logger().info(f'Note: Use data[0] as X-axis (time) in PlotJuggler for XY plots')
     
     def publish_data(self, commanded_rate, actual_rate, rate_error, action_raw, action_clamped, throttle_frac,
@@ -138,6 +155,62 @@ class AngularResponsePublisher(Node):
         self.motor_omega_real_pub.publish(motor_omega_real_msg)
         
         self.publish_count += 1
+    
+    def publish_observation(self, obs_dict, timestamp):
+        """Publish observation vector components.
+        
+        Args:
+            obs_dict: Dictionary containing observation components:
+                - 'lin_vel': Linear velocity in body frame [vx, vy, vz] (3D)
+                - 'projected_gravity': Projected gravity in body frame [gx, gy, gz] (3D)
+                - 'ang_vel': Angular velocity in body frame [wx, wy, wz] (3D)
+                - 'current_yaw_direction': Current yaw as unit vector [cos, sin] (2D)
+                - 'target_pos_b': Target position in body frame [x, y, z] (3D)
+                - 'target_yaw_direction': Target yaw as unit vector [cos, sin] (2D)
+                - 'last_action': Last action [throttle, roll, pitch, yaw] (4D)
+            timestamp: Current simulation time in seconds
+        """
+        # Linear velocity: [time, vx, vy, vz]
+        if 'lin_vel' in obs_dict:
+            msg = Float64MultiArray()
+            msg.data = [timestamp] + obs_dict['lin_vel'].tolist()
+            self.obs_lin_vel_pub.publish(msg)
+        
+        # Projected gravity: [time, gx, gy, gz]
+        if 'projected_gravity' in obs_dict:
+            msg = Float64MultiArray()
+            msg.data = [timestamp] + obs_dict['projected_gravity'].tolist()
+            self.obs_projected_gravity_pub.publish(msg)
+        
+        # Angular velocity: [time, wx, wy, wz]
+        if 'ang_vel' in obs_dict:
+            msg = Float64MultiArray()
+            msg.data = [timestamp] + obs_dict['ang_vel'].tolist()
+            self.obs_ang_vel_pub.publish(msg)
+        
+        # Current yaw direction: [time, cos, sin]
+        if 'current_yaw_direction' in obs_dict:
+            msg = Float64MultiArray()
+            msg.data = [timestamp] + obs_dict['current_yaw_direction'].tolist()
+            self.obs_current_yaw_pub.publish(msg)
+        
+        # Target position (body frame): [time, x, y, z]
+        if 'target_pos_b' in obs_dict:
+            msg = Float64MultiArray()
+            msg.data = [timestamp] + obs_dict['target_pos_b'].tolist()
+            self.obs_target_pos_pub.publish(msg)
+        
+        # Target yaw direction: [time, cos, sin]
+        if 'target_yaw_direction' in obs_dict:
+            msg = Float64MultiArray()
+            msg.data = [timestamp] + obs_dict['target_yaw_direction'].tolist()
+            self.obs_target_yaw_pub.publish(msg)
+        
+        # Last action: [time, throttle, roll, pitch, yaw]
+        if 'last_action' in obs_dict:
+            msg = Float64MultiArray()
+            msg.data = [timestamp] + obs_dict['last_action'].tolist()
+            self.obs_last_action_pub.publish(msg)
 
 
 class ROS2Manager:
@@ -234,6 +307,19 @@ class ROS2Manager:
                 )
             except Exception as e:
                 print(f"[WARNING] ROS2 publish error: {e}")
+    
+    def publish_observation(self, obs_dict, timestamp):
+        """Publish observation vector components to ROS2 topics.
+        
+        Args:
+            obs_dict: Dictionary containing observation components
+            timestamp: Current simulation time in seconds
+        """
+        if self.initialized and self.node is not None:
+            try:
+                self.node.publish_observation(obs_dict, timestamp)
+            except Exception as e:
+                print(f"[WARNING] ROS2 observation publish error: {e}")
     
     def shutdown(self):
         """Shutdown ROS2 node and cleanup."""

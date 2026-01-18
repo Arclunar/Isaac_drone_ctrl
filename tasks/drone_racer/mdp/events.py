@@ -227,7 +227,7 @@ def randomize_drone_mass_inertia(
     if 0 in env_ids:
         print(f"[Drone Domain Randomization] Body '{body_name}' mass set to {masses[0, body_idx]:.4f} kg")
         print(f"[Drone Domain Randomization] Inertia diag: [{inertias[0, body_idx, 0]:.6f}, "
-              f"{inertias[0, body_idx, 1]:.6f}, {inertias[0, body_idx, 2]:.6f}] kg·m²")
+              f"{inertias[0, body_idx, 4]:.6f}, {inertias[0, body_idx, 8]:.6f}] kg·m²")
 
 
 # 导入域随机化函数

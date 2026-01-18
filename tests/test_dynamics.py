@@ -9,12 +9,12 @@ def allocation():
     num_envs = 2
     arm_length = 0.1
     thrust_coeff = 1e-6
-    drag_coeff = 1e-7
+    moment_constant = 0.016
     return Allocation(
         num_envs=num_envs,
         arm_length=arm_length,
         thrust_coeff=thrust_coeff,
-        drag_coeff=drag_coeff,
+        moment_constant=moment_constant,
     ), num_envs, thrust_coeff
 
 

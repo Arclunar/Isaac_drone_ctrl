@@ -175,11 +175,31 @@ def lookat_next_gate(
     return torch.exp(-angle / std)
 
 
-def ang_vel_l2(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
+def ang_vel_b_l2(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
     """Penalize base angular velocity using L2 squared kernel."""
     # extract the used quantities (to enable type-hinting)
     asset: RigidObject = env.scene[asset_cfg.name]
     return torch.sum(torch.square(asset.data.root_ang_vel_b), dim=1)
+
+
+def lin_vel_b_l2(
+    env: ManagerBasedRLEnv, 
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")
+) -> torch.Tensor:
+    """Penalize base linear velocity using L2 squared kernel.
+    
+    Encourages the drone to minimize velocity (hover with near-zero velocity).
+    
+    Args:
+        env: Environment
+        asset_cfg: Asset configuration
+    
+    Returns:
+        Penalty value (L2 squared norm), higher when velocity is large
+    """
+    asset: RigidObject = env.scene[asset_cfg.name]
+    # L2 squared norm of linear velocity: ||v||^2
+    return torch.sum(torch.square(asset.data.root_lin_vel_b), dim=1)
 
 
 def distance_reward(
@@ -212,35 +232,6 @@ def distance_reward(
     reward = torch.exp(-distance)
 
     return reward
-
-
-
-def velocity_penalty(
-    env: ManagerBasedRLEnv,
-    max_vel: float = 2.0,
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-) -> torch.Tensor:
-    """Velocity penalty function. Faster speed yields larger penalty.
-
-    Args:
-        env: Environment
-        max_vel: Maximum speed (m/s)
-        asset_cfg: Asset configuration
-
-    Returns:
-        Penalty value
-    """
-    # extract the used quantities
-    asset: RigidObject = env.scene[asset_cfg.name]
-
-    # get current velocity
-    current_vel = asset.data.root_lin_vel_b
-    vel_magnitude = torch.norm(current_vel, dim=1)
-
-    # use ReLU function, penalty starts when speed exceeds max_vel
-    penalty = torch.clamp(vel_magnitude - max_vel, min=0.0)
-
-    return penalty
 
 
 def excess_tilt_penalty(
@@ -417,10 +408,12 @@ def reach_target_yaw_combined_reward(
     return combined_reward
 
 
-def action_rate_l2(env: ManagerBasedRLEnv) -> torch.Tensor:
+def action_rate_l2_clamped(env: ManagerBasedRLEnv) -> torch.Tensor:
     """Penalize large differences between consecutive actions using L2 norm.
     
     This encourages smooth control by penalizing rapid changes in action commands.
+    Uses the tanh-mapped actions (clamped_actions) rather than raw MLP outputs
+    to properly penalize changes in the actual control commands.
     
     Args:
         env: The RL environment.
@@ -438,7 +431,9 @@ def action_rate_l2(env: ManagerBasedRLEnv) -> torch.Tensor:
     
     # Check if action term has previous_actions attribute
     if hasattr(action_term, 'has_previous_action') and action_term.has_previous_action:
-        current_action = action_term.raw_actions
+        # Use clamped_actions (after tanh) instead of raw_actions
+        # This penalizes changes in actual control commands, not raw MLP outputs
+        current_action = action_term.clamped_actions
         previous_action = action_term.previous_actions
         action_diff = current_action - previous_action
         # Return squared L2 norm: sum of squared differences

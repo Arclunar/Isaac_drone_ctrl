@@ -11,8 +11,8 @@ from isaaclab_rl.rsl_rl import RslRlOnPolicyRunnerCfg, RslRlPpoActorCriticCfg, R
 @configclass
 class DronePosCtrlPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     num_steps_per_env = 32
-    max_iterations = 2500
-    save_interval = 500
+    max_iterations = 1000
+    save_interval = 250
     experiment_name = "drone_pos_ctrl"
     empirical_normalization = False
     policy = RslRlPpoActorCriticCfg(
@@ -20,15 +20,17 @@ class DronePosCtrlPPORunnerCfg(RslRlOnPolicyRunnerCfg):
         actor_hidden_dims=[256, 256, 256],
         critic_hidden_dims=[256, 256, 256],
         activation="elu",
+        # # Use log-space std to prevent negative values
+        # noise_std_type="log",
     )
     algorithm = RslRlPpoAlgorithmCfg(
         value_loss_coef=1.0,
         use_clipped_value_loss=True,
         clip_param=0.2,
-        entropy_coef=0.005,
-        num_learning_epochs=5,
+        entropy_coef=0.001,
+        num_learning_epochs=10,
         num_mini_batches=4,
-        learning_rate=5.0e-4,
+        learning_rate=1.0e-5,
         schedule="adaptive",
         gamma=0.99,
         lam=0.95,

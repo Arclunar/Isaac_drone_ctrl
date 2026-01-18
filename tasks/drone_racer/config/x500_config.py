@@ -19,20 +19,32 @@ class X500PhysicsConfig:
     """X500 physical parameters from Gazebo Harmonic."""
     
     # Body mass and inertia
-    mass: float = 1.0  # kg
+    # mass: float = 1.0  # kg
+    # """Body mass in kilograms."""
+    
+    # ixx: float = 0.010833333333333334  # kg·m²
+    # """Moment of inertia around X axis."""
+    
+    # iyy: float = 0.010833333333333334  # kg·m²
+    # """Moment of inertia around Y axis."""
+    
+    # izz: float = 0.020000000000000004  # kg·m²
+    # """Moment of inertia around Z axis."""
+
+    mass: float = 2.0  # kg
     """Body mass in kilograms."""
     
-    ixx: float = 0.010833333333333334  # kg·m²
+    ixx: float = 0.02166666666666667  # kg·m²
     """Moment of inertia around X axis."""
     
-    iyy: float = 0.010833333333333334  # kg·m²
+    iyy: float = 0.02166666666666667  # kg·m²
     """Moment of inertia around Y axis."""
     
-    izz: float = 0.020000000000000004  # kg·m²
+    izz: float = 0.04000000000000001  # kg·m²
     """Moment of inertia around Z axis."""
     
     # Geometry
-    arm_length: float = 0.174 * 1.4142135623730951  # m (≈ 0.246 m)
+    arm_length: float = 0.246  # m (≈ 0.246 m)
     """Diagonal distance from center to motor for X-frame quadcopter.
     
     X500 motor positions: (±0.174, ±0.174, z)
@@ -47,12 +59,9 @@ class X500PhysicsConfig:
     """Thrust coefficient (motorConstant in Gazebo).
     Converts motor angular velocity squared to thrust: F = thrust_coeff * omega^2"""
     
-    drag_coeff: float = 1.5e-9  # N·m/(rad/s)²
-    """Drag torque coefficient.
-    Converts motor angular velocity squared to drag torque: tau_drag = drag_coeff * omega^2"""
-    
     moment_constant: float = 0.016  # N·m/N
-    """Moment to thrust ratio (momentConstant in Gazebo)."""
+    """Moment to thrust ratio (momentConstant in Gazebo).
+    Used for yaw torque calculation: tau_z = moment_constant * thrust"""
     
     motor_omega_max: float = 1000.0  # rad/s
     """Maximum motor rotor angular velocity."""
@@ -64,7 +73,8 @@ class X500PhysicsConfig:
     """Motor time constant when spinning down (deceleration)."""
     
     rotor_drag_coefficient: float = 8.06428e-05
-    """Rotor drag coefficient."""
+    """Rotor drag coefficient (rollingMomentCoefficient in Gazebo).
+    Used for aerodynamic drag modeling in Gazebo simulation."""
     
     rolling_moment_coefficient: float = 1e-06
     """Rolling moment coefficient."""
@@ -75,7 +85,7 @@ class X500RateControllerConfig:
     """X500 rate controller PID gains (PX4-style)."""
     
     # PID gains [roll, pitch, yaw]
-    rate_p_gains: tuple[float, float, float] = (0.30, 0.30, 0.30)
+    rate_p_gains: tuple[float, float, float] = (1.5, 1.5, 1.00)
     """Proportional gains for body-rate controller.
     
     These are scaled values based on PX4 defaults adjusted for X500 inertia:
@@ -83,7 +93,7 @@ class X500RateControllerConfig:
     - Yaw (0.30): Higher gain for yaw due to higher inertia (~0.02 kg·m²)
     """
     
-    rate_i_gains: tuple[float, float, float] = (0.20, 0.20, 0.10)
+    rate_i_gains: tuple[float, float, float] = (0.20, 0.20, 0.20)
     """Integral gains for body-rate controller.
     
     Helps eliminate steady-state error:
@@ -91,7 +101,7 @@ class X500RateControllerConfig:
     - Yaw (0.10): Lower to avoid oscillations
     """
     
-    rate_d_gains: tuple[float, float, float] = (0.003, 0.003, 0.001)
+    rate_d_gains: tuple[float, float, float] = (0.003, 0.003, 0.002)
     """Derivative gains for body-rate controller.
     
     Improves damping and transient response:
@@ -121,13 +131,38 @@ class X500RateControllerConfig:
     angular_accel_filter_enabled: bool = True
     """Enable angular acceleration filtering for D-term."""
     
-    angular_accel_cutoff_freq_hz: float = 50.0
+    angular_accel_cutoff_freq_hz: float = 30.0
     """Low-pass filter cutoff frequency for angular acceleration [Hz].
     
     PX4 typical values (IMU_DGYRO_CUTOFF):
     - Smooth flight: 30 Hz
     - Standard: 50 Hz (default)
     - Racing: 60-80 Hz
+    """
+    
+    # Control limits
+    max_body_rate: tuple[float, float, float] = (3.0, 3.0, 1.0)
+    """Maximum absolute commanded body rates in rad/s [roll, pitch, yaw].
+    
+    These limits are applied to action commands:
+    - Roll/Pitch: 3.0 rad/s (≈172 deg/s) - typical for stable flight
+    - Yaw: 1.0 rad/s (≈57 deg/s) - slower yaw for coordination
+    """
+    
+    throttle_limits: tuple[float, float] = (0.0, 1.0)
+    """Throttle fraction limits applied after action mapping [min, max].
+    
+    Normalized throttle range:
+    - min: 0.0 (no thrust)
+    - max: 1.0 (full thrust)
+    """
+    
+    use_motor_model: bool = True
+    """Whether to use motor delay model (first-order lag).
+    
+    Motor dynamics modeling:
+    - True: Apply motor time constants (tau_up, tau_down) for realistic response
+    - False: Instant motor response (bypass delay for faster training)
     """
 
 

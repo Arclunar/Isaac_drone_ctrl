@@ -25,11 +25,12 @@ from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg, ImuCfg
 from isaaclab.utils import configclass
+from isaaclab.utils.noise import GaussianNoiseCfg, UniformNoiseCfg
 from isaaclab.envs.mdp.events import randomize_rigid_body_mass  # 域随机化官方实现
 
 from . import mdp
 from assets.five_in_drone import FIVE_IN_DRONE  # isort:skip
-from .config.x500_config import X500_CONFIG  # isort:skip
+from .config.x500_config import X500_CONFIG, X500_RATE_CONTROLLER_CONFIG  # isort:skip
 
 
 @configclass
@@ -63,7 +64,7 @@ class DronePositionControlSceneCfg(InteractiveSceneCfg):
 class ActionsCfg:
     control_action: mdp.ControlActionCfg = mdp.ControlActionCfg(
         physics_config=X500_CONFIG,
-        use_motor_model=True
+        rate_controller_config=X500_RATE_CONTROLLER_CONFIG,
     )
 
 
@@ -71,61 +72,88 @@ class ActionsCfg:
 class ObservationsCfg:
     @configclass
     class PolicyCfg(ObsGroup):
-        lin_vel = ObsTerm(func=mdp.root_lin_vel_b)
-        projed_gravity_b = ObsTerm(func=mdp.projected_gravity_b)
-        ang_vel = ObsTerm(func=mdp.root_ang_vel_b)
-        # current_yaw_direction = ObsTerm(func=mdp.current_yaw_direction_w)
+        lin_vel_b = ObsTerm(
+            func=mdp.root_lin_vel_b,
+            noise=GaussianNoiseCfg(mean=0.0, std=0.1)
+        )
+        proj_gravity_b = ObsTerm(
+            func=mdp.projected_gravity_b,
+            noise=UniformNoiseCfg(n_min=-0.2, n_max=0.2)
+        )
+        ang_vel_b = ObsTerm(
+            func=mdp.root_ang_vel_b,
+            noise=GaussianNoiseCfg(mean=0.0, std=0.1)
+        )
 
         target_pos_b = ObsTerm(
             func=mdp.target_distance_vector_b,
-            params={"command_name": "position_command"}
+            params={"command_name": "position_command"},
+            noise=GaussianNoiseCfg(mean=0.0, std=0.1)
         )
 
-        # target_yaw_w = ObsTerm(
-        #     func=mdp.target_yaw_w,
-        #     params={"command_name": "position_command"}
-        # )
+        current_yaw_direction = ObsTerm(
+            func=mdp.current_yaw_direction_w,
+            noise=GaussianNoiseCfg(mean=0.0, std=0.1)
+        )
 
-        actions = ObsTerm(func=mdp.last_action)
+        target_yaw_w = ObsTerm(
+            func=mdp.target_yaw_w,
+            params={"command_name": "position_command"},
+        )
+
+        last_actions = ObsTerm(func=mdp.last_action)
         # attitude = ObsTerm(func=mdp.root_quat_w)
         # height = ObsTerm(func=mdp.height_above_ground)
 
         def __post_init__(self) -> None:
-            self.enable_corruption = False
+            self.enable_corruption = False  # 启用观测噪声
             self.concatenate_terms = True
 
     @configclass
     class CriticCfg(ObsGroup):
-        position = ObsTerm(func=mdp.root_pos_w)
-        attitude = ObsTerm(func=mdp.root_quat_w)
-        lin_vel = ObsTerm(func=mdp.root_lin_vel_b)
-        ang_vel = ObsTerm(func=mdp.root_ang_vel_b)
-        # current_yaw_direction = ObsTerm(func=mdp.current_yaw_direction_w)
-        height = ObsTerm(func=mdp.height_above_ground)
+        lin_vel_b = ObsTerm(func=mdp.root_lin_vel_b)
+        proj_gravity_b = ObsTerm(func=mdp.projected_gravity_b)
+        ang_vel_b = ObsTerm(func=mdp.root_ang_vel_b)
 
         target_pos_b = ObsTerm(
             func=mdp.target_distance_vector_b,
             params={"command_name": "position_command"}
         )
 
-        target_pos_w = ObsTerm(
-            func=mdp.target_pos_w,
+        current_yaw_direction = ObsTerm(func=mdp.current_yaw_direction_w)
+
+        target_yaw_w = ObsTerm(
+            func=mdp.target_yaw_w,
             params={"command_name": "position_command"}
         )
 
-        # target_yaw_w = ObsTerm(
-        #     func=mdp.target_yaw_w,
-        #     params={"command_name": "position_command"}
-        # )
-
-        velocity_magnitude = ObsTerm(func=mdp.velocity_magnitude)
+        last_actions = ObsTerm(func=mdp.last_action)
 
         def __post_init__(self) -> None:
-            self.enable_corruption = False
+            self.enable_corruption = False  # Critic 不需要噪声
             self.concatenate_terms = True
 
     policy: PolicyCfg = PolicyCfg()
     critic: CriticCfg = CriticCfg()
+
+
+@configclass
+class ObservationsCfg_PLAY(ObservationsCfg):
+    """Observation configuration for PLAY mode without noise.
+    
+    Inherits from ObservationsCfg and disables noise by setting enable_corruption=False.
+    All observation terms are inherited, only the noise flag is changed.
+    """
+    @configclass
+    class PolicyCfg(ObservationsCfg.PolicyCfg):
+        """Policy observations without noise for clean testing."""
+        
+        def __post_init__(self) -> None:
+            self.enable_corruption = False  # 禁用噪声（唯一的差异）
+            self.concatenate_terms = True
+
+    # CriticCfg 自动继承，不需要任何修改
+    policy: PolicyCfg = PolicyCfg()
 
 
 @configclass
@@ -220,7 +248,7 @@ class EventCfg_PLAY:
         params={
             "asset_cfg_name": "robot",
             "body_name": "body",
-            "mass_scale_range": (0.8, 1.2),  # 固定质量和惯量
+            "mass_scale_range": (0.95, 1.05),  # 固定质量和惯量
             "physics_config": X500_CONFIG,  # 使用 X500 配置
         },
     )
@@ -247,78 +275,50 @@ class CommandsCfg:
 @configclass
 class RewardsCfg:
 
-    # Progress奖励：鼓励比上一次更接近目标
-    # progress_reward = RewTerm(
-    #     func=mdp.progress,
-    #     weight=40.0, 
-    #     params={"command_name": "position_command"}
+    # 线速度惩罚：鼓励无人机保持低速（悬停时速度接近0）
+    # lin_vel_b_l2 = RewTerm(
+    #     func=mdp.lin_vel_b_l2, 
+    #     weight=-0.5
     # )
-
-    # 靠近和远离赋予不同的权重
-    # progress_reward = RewTerm(
-    #     func=mdp.progress_weighted,
-    #     weight=40.0,  
-    #     params={"command_name": "position_command",
-    #             "approach_weight":1.0,
-    #             "retreat_penalty":3.0
-    #     }
-    # )
-
-    # 速度惩罚：鼓励平稳飞行
-    # velocity_penalty = RewTerm(
-    #     func=mdp.velocity_penalty,
-    #     weight=-5,  # 降低惩罚权重
-    #     params={"max_vel": 1.0}
-    # )
-
-    # 碰撞惩罚
-    # collision_penalty = RewTerm(
-    #     func=mdp.undesired_contacts,
-    #     weight=-500.0,  # 保持较高的碰撞惩罚
-    #     params={"sensor_cfg": SceneEntityCfg("collision_sensor"), 
-    #     "threshold": 0.01
-    #     }
-    # )
-
-
 
     # 角速度惩罚：鼓励无人机保持稳定的角速度
-    ang_vel_l2 = RewTerm(func=mdp.ang_vel_l2, weight=-0.001)
+    ang_vel_b_l2 = RewTerm(func=mdp.ang_vel_b_l2, weight=-0.1)
 
     # Action变化率惩罚：鼓励平滑的控制
-    action_rate_l2 = RewTerm(func=mdp.action_rate_l2, weight=-0.001)
+    action_rate_l2_clamped = RewTerm(func=mdp.action_rate_l2_clamped, weight=-1.0)
 
     # Action限制惩罚：惩罚超出 [-1, 1] 范围的action
-    action_limit_penalty = RewTerm(
-        func=mdp.action_limit_penalty, 
-        weight=-10.0,
-        params={"threshold": 1.0}
-    )
+    # 已禁用：改用 tanh 激活函数在 action 层自然地将输出限制在 [-1, 1]
+    # action_limit_penalty = RewTerm(
+    #     func=mdp.action_limit_penalty, 
+    #     weight=-10.0,
+    #     params={"threshold": 1.0}
+    # )
 
     # 远离目标惩罚：当远离目标时施加惩罚
-    away_from_target_penalty = RewTerm(
-        func=mdp.flyaway_position_control,
-        weight=-5.0,  # 增加远离目标惩罚
-        params={"distance": 10.0, 
-                "height_range": (-10.0, 10.0), 
-                "command_name": "position_command"
-        }
-    )
+    # away_from_target_penalty = RewTerm(
+    #     func=mdp.flyaway_position_control,
+    #     weight=-5.0,  # 增加远离目标惩罚
+    #     params={"distance": 10.0, 
+    #             "height_range": (-10.0, 10.0), 
+    #             "command_name": "position_command"
+    #     }
+    # )
 
     # 单独的yaw对齐奖励
-    # yaw_alignment_reward = RewTerm(
-    #     func=mdp.yaw_alignment_reward,
-    #     weight=20.0,  
-    #     params={"command_name": "position_command"}
-    # )
+    yaw_alignment_reward = RewTerm(
+        func=mdp.yaw_alignment_reward,
+        weight=1.0,  
+        params={"command_name": "position_command"}
+    )
 
     # 改进的到达目标奖励与yaw奖励相乘
     reach_target_yaw_combined = RewTerm(
         func=mdp.reach_target_yaw_combined_reward,
-        weight=5.0,
+        weight=1.0,
         params={
             "command_name": "position_command",
-            "tolerance": 5.0,  # 切换到指数奖励的距离阈值（米）
+            "tolerance": 10.0,  # 切换到指数奖励的距离阈值（米）
             "progress_scale": 1.0,  # 进步奖励的缩放因子
             "exponential_scale": 3.0,  # 指数奖励的增长速度
             "use_yaw_error": False
@@ -347,6 +347,18 @@ class TerminationsCfg:
 
 
 @configclass
+class RewardsCfg_PLAY:
+    """Empty reward configuration for PLAY mode.
+    
+    Rewards are not needed during inference/testing since:
+    - No training/learning occurs
+    - Policy output only depends on observations
+    - Saves computation by skipping reward calculations
+    """
+    pass
+
+
+@configclass
 class DronePositionControlEnvCfg(ManagerBasedRLEnvCfg):
 
     scene: DronePositionControlSceneCfg = DronePositionControlSceneCfg(
@@ -364,14 +376,14 @@ class DronePositionControlEnvCfg(ManagerBasedRLEnvCfg):
 
         self.scene.imu = None
 
-        self.decimation = 4
+        self.decimation = 40 # default : 4
         self.episode_length_s = 60.0 
 
         self.viewer.eye = (-15.0, -15.0, 15.0)
         self.viewer.lookat = (0.0, 0.0, 1.0)
 
         self.sim.dt = 1 / 400
-        self.sim.render_interval = self.decimation
+        self.sim.render_interval = self.decimation * 2
         
 
 
@@ -382,11 +394,11 @@ class DronePositionControlEnvCfg_PLAY(ManagerBasedRLEnvCfg):
         num_envs=1, env_spacing=2.5
     )
 
-    observations: ObservationsCfg = ObservationsCfg()
+    observations: ObservationsCfg = ObservationsCfg()  # 使用无噪声的观测配置
     actions: ActionsCfg = ActionsCfg()
     commands: CommandsCfg = CommandsCfg()
     events: EventCfg = EventCfg_PLAY()
-    rewards: RewardsCfg = RewardsCfg()
+    rewards: RewardsCfg_PLAY = RewardsCfg_PLAY()  # 使用空的奖励配置
     terminations: TerminationsCfg = TerminationsCfg()
 
     def __post_init__(self) -> None:
@@ -394,14 +406,14 @@ class DronePositionControlEnvCfg_PLAY(ManagerBasedRLEnvCfg):
         self.scene.imu = None
 
         self.events.push_robot = None
-        self.decimation = 4
+        self.decimation = 2 # default : 4
         self.episode_length_s = 10.0
 
         self.viewer.eye = (-15.0, -15.0, 15.0)
         self.viewer.lookat = (0.0, 0.0, 1.0)
 
         self.sim.dt = 1 / 400
-        self.sim.render_interval = self.decimation
+        self.sim.render_interval = self.decimation * 2
 
         self.commands.position_command.target_position_range = (
             (-3.0, 3.0),  # x 

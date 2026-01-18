@@ -80,7 +80,7 @@ train-posctrl-debug *ARGS:
 test *ARGS:
     cd {{justfile_directory()}}
     @echo "🎯 测试单个无人机位置控制环境..."
-    python {{justfile_directory()}}/scripts/rsl_rl/test_angular_response.py {{ARGS}}
+    python {{justfile_directory()}}/scripts/rsl_rl/test_policy.py {{ARGS}}
 
 # =============================================================================
 # 训练功能测试
@@ -328,7 +328,11 @@ tr:
 # =============================================================================
 
 # 自动监控最新训练日志
-tb:
+tb-rsl:
+    @echo "📊 自动监控所有rsl_rl训练日志..."
+    tensorboard --logdir {{justfile_directory()}}/logs/rsl_rl/
+
+tb-last:
     @echo "📊 自动监控最新训练日志..."
     python {{justfile_directory()}}/utils/tb_monitor.py
 
@@ -433,3 +437,12 @@ tb-size:
 tensorboard:
     @echo "📊 启动tensorboard查看训练日志..."
     python {{justfile_directory()}}/utils/tb_monitor.py
+
+# =============================================================================
+# ros2
+# =============================================================================
+
+# plotjuggler
+plot:
+    @echo "📈 启动PlotJuggler..."
+    ros2 run plotjuggler plotjuggler

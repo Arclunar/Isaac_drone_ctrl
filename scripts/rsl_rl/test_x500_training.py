@@ -90,7 +90,7 @@ def print_x500_parameters():
     print(f"{'─'*120}")
     print(f"  Arm Length:              {X500_CONFIG.arm_length:.6f} m")
     print(f"  Thrust Coefficient:      {X500_CONFIG.thrust_coeff:.12e} N/(rad/s)²")
-    print(f"  Drag Coefficient:        {X500_CONFIG.drag_coeff:.12e} N·m/(rad/s)²")
+    print(f"  Moment Constant:         {X500_CONFIG.moment_constant:.6f} N·m/N")
     print(f"  Motor Omega Max:         {X500_CONFIG.motor_omega_max:.6f} rad/s")
     print(f"  Motor Tau Up:            {X500_CONFIG.motor_tau_up:.6f} s")
     print(f"  Motor Tau Down:          {X500_CONFIG.motor_tau_down:.6f} s")

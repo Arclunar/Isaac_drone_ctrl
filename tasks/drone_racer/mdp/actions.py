@@ -53,7 +53,7 @@ class ControlAction(ActionTerm):
         # Initialize all parameters from physics config
         self.cfg.arm_length = physics_config.arm_length
         self.cfg.thrust_coeff = physics_config.thrust_coeff
-        self.cfg.drag_coeff = physics_config.drag_coeff
+        self.cfg.moment_constant = physics_config.moment_constant
         self.cfg.motor_omega_max = physics_config.motor_omega_max
         self.cfg.motor_taus_up = (physics_config.motor_tau_up,) * 4
         self.cfg.motor_taus_down = (physics_config.motor_tau_down,) * 4
@@ -72,6 +72,9 @@ class ControlAction(ActionTerm):
         self.cfg.max_rate_error_for_i_reduction = rate_controller_config.max_rate_error_for_i_reduction
         self.cfg.angular_accel_filter_enabled = rate_controller_config.angular_accel_filter_enabled
         self.cfg.angular_accel_cutoff_freq_hz = rate_controller_config.angular_accel_cutoff_freq_hz
+        self.cfg.max_body_rate = rate_controller_config.max_body_rate
+        self.cfg.throttle_limits = rate_controller_config.throttle_limits
+        self.cfg.use_motor_model = rate_controller_config.use_motor_model
 
         # 保存配置
         self.cfg = cfg
@@ -95,7 +98,7 @@ class ControlAction(ActionTerm):
             num_envs=self.num_envs,
             arm_length=self.cfg.arm_length,
             thrust_coeff=self.cfg.thrust_coeff,
-            drag_coeff=self.cfg.drag_coeff,
+            moment_constant=self.cfg.moment_constant,
             device=self.device,
             dtype=self._raw_actions.dtype,
         )
@@ -262,17 +265,20 @@ class ControlAction(ActionTerm):
 
     def process_actions(self, actions: torch.Tensor):
 
-        # 保存上一次的 action（在更新之前）
+        # 应用 tanh 激活函数将 MLP 输出自然地映射到 [-1, 1]
+        # 这比硬截断 (clamp) 更平滑，梯度更友好
+        self._raw_actions[:] = actions  # 保存原始 MLP 输出
+        clamped = torch.tanh(actions)  # 使用 tanh 代替 clamp
+        
+        # 保存上一次的 clamped action（在更新之前）
+        # 用于 action_rate_l2 惩罚，计算实际控制指令的变化率
         if self._has_previous_action:
-            self._previous_actions[:] = self._raw_actions.clone()
+            self._previous_actions[:] = self._clamped_actions.clone()
         else:
-            # 第一次调用时，previous_actions 初始化为当前 actions
-            self._previous_actions[:] = actions
+            # 第一次调用时，previous_actions 初始化为当前 clamped actions
+            self._previous_actions[:] = clamped
             self._has_previous_action = True
-
-        # 保存原始动作（未clamp）和限制后的动作
-        self._raw_actions[:] = actions  # Keep unclamped for penalty calculation
-        clamped = actions.clamp(-1.0, 1.0)  # Clamp without modifying raw_actions
+        
         self._clamped_actions[:] = clamped
 
         # 根据控制模式处理动作
@@ -371,13 +377,13 @@ class ControlActionCfg(ActionTermCfg):
     """Name of the asset in the environment for which the commands are generated."""
     physics_config = None
     """Physics configuration object. If None, uses X500_CONFIG from config/x500_config.py.
-    All physical parameters (arm_length, thrust_coeff, drag_coeff, omega_max, motor time constants, 
+    All physical parameters (arm_length, thrust_coeff, moment_constant, omega_max, motor time constants, 
     body_inertia) are automatically loaded from this config."""
     rate_controller_config = None
     """Rate controller configuration object. If None, uses X500_RATE_CONTROLLER_CONFIG from config/x500_config.py.
     All PID gains, integral limits, and angular acceleration filter parameters are automatically loaded from this config."""
     use_motor_model: bool = False
-    """Flag to determine if motor delay is bypassed."""
+    """Flag to determine if motor delay is bypassed. Auto-loaded from rate_controller_config."""
     control_mode: str = "body_rate"
     """Control strategy: 'motor' for direct rotor commands, 'body_rate' for throttle + rate commands."""
     
@@ -398,21 +404,21 @@ class ControlActionCfg(ActionTermCfg):
     """Enable angular acceleration filtering for D-term. Auto-loaded from rate_controller_config."""
     angular_accel_cutoff_freq_hz: float = 50.0
     """Low-pass filter cutoff frequency for angular acceleration [Hz]. Auto-loaded from rate_controller_config."""
-    
     max_body_rate: tuple[float, float, float] = (3.0, 3.0, 1.0)
-    """Maximum absolute commanded body rates in rad/s."""
+    """Maximum absolute commanded body rates in rad/s. Auto-loaded from rate_controller_config."""
     throttle_limits: tuple[float, float] = (0.0, 1.0)
-    """Throttle fraction limits applied after action mapping."""
+    """Throttle fraction limits applied after action mapping. Auto-loaded from rate_controller_config."""
     
     # The following parameters are automatically set from physics_config during initialization
     # They are defined here for type hinting and documentation purposes only
     arm_length: float = None  # type: ignore
     """Length of the arms of the drone in meters. Automatically set from physics_config."""
-    drag_coeff: float = None  # type: ignore
-    """Drag torque coefficient. Automatically set from physics_config."""
     thrust_coeff: float = None  # type: ignore
     """Thrust coefficient. Automatically set from physics_config.
     Converts motor angular velocity squared to thrust force: thrust = thrust_coeff * omega^2"""
+    moment_constant: float = None  # type: ignore
+    """Moment constant for yaw torque calculation. Automatically set from physics_config.
+    Converts thrust force to yaw torque: yaw_torque = moment_constant * thrust"""
     motor_omega_max: float = None  # type: ignore
     """Maximum motor rotor angular velocity in rad/s. Automatically set from physics_config."""
     motor_taus_up: list[float] = None  # type: ignore
@@ -425,5 +431,3 @@ class ControlActionCfg(ActionTermCfg):
     """Maximum rate of change of motor angular velocities. Automatically set from physics_config."""
     motor_omega_min_rate: list[float] = None  # type: ignore
     """Minimum rate of change of motor angular velocities. Automatically set from physics_config."""
-    body_inertia: tuple[float, float, float] = None  # type: ignore
-    """Diagonal inertia values (kg·m²). Automatically set from physics_config (ixx, iyy, izz)."""
