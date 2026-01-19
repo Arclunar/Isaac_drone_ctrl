@@ -74,3 +74,6 @@ datasets
 
 # vscode
 .vscode/
+
+# training results
+training_results/

@@ -65,6 +65,20 @@ class ActionsCfg:
     control_action: mdp.ControlActionCfg = mdp.ControlActionCfg(
         physics_config=X500_CONFIG,
         rate_controller_config=X500_RATE_CONTROLLER_CONFIG,
+        control_mode="ang_vel_dynamics",
+        # control_mode="body_rate",
+        ang_vel_domain_randomization=True
+    )
+
+
+@configclass
+class ActionsCfg_PLAY:
+    control_action: mdp.ControlActionCfg = mdp.ControlActionCfg(
+        physics_config=X500_CONFIG,
+        rate_controller_config=X500_RATE_CONTROLLER_CONFIG,
+        # control_mode="ang_vel_dynamics",
+        control_mode="body_rate",
+        ang_vel_domain_randomization=True
     )
 
 
@@ -375,15 +389,19 @@ class DronePositionControlEnvCfg(ManagerBasedRLEnvCfg):
     def __post_init__(self) -> None:
 
         self.scene.imu = None
+        control_mode = self.actions.control_action.control_mode.lower()
+        self.scene.robot.spawn.rigid_props.enable_gyroscopic_forces = (
+            control_mode != "ang_vel_dynamics"
+        )
 
-        self.decimation = 40 # default : 4
+        self.decimation = 4 # 100hz control rate / default : 4
         self.episode_length_s = 60.0 
 
         self.viewer.eye = (-15.0, -15.0, 15.0)
         self.viewer.lookat = (0.0, 0.0, 1.0)
 
         self.sim.dt = 1 / 400
-        self.sim.render_interval = self.decimation * 2
+        self.sim.render_interval = self.decimation
         
 
 
@@ -395,7 +413,7 @@ class DronePositionControlEnvCfg_PLAY(ManagerBasedRLEnvCfg):
     )
 
     observations: ObservationsCfg = ObservationsCfg()  # 使用无噪声的观测配置
-    actions: ActionsCfg = ActionsCfg()
+    actions: ActionsCfg_PLAY = ActionsCfg_PLAY()
     commands: CommandsCfg = CommandsCfg()
     events: EventCfg = EventCfg_PLAY()
     rewards: RewardsCfg_PLAY = RewardsCfg_PLAY()  # 使用空的奖励配置
@@ -404,16 +422,20 @@ class DronePositionControlEnvCfg_PLAY(ManagerBasedRLEnvCfg):
     def __post_init__(self) -> None:
 
         self.scene.imu = None
+        control_mode = self.actions.control_action.control_mode.lower()
+        self.scene.robot.spawn.rigid_props.enable_gyroscopic_forces = (
+            control_mode != "ang_vel_dynamics"
+        )
 
         self.events.push_robot = None
-        self.decimation = 2 # default : 4
+        self.decimation = 4 # default : 4
         self.episode_length_s = 10.0
 
         self.viewer.eye = (-15.0, -15.0, 15.0)
         self.viewer.lookat = (0.0, 0.0, 1.0)
 
         self.sim.dt = 1 / 400
-        self.sim.render_interval = self.decimation * 2
+        self.sim.render_interval = self.decimation 
 
         self.commands.position_command.target_position_range = (
             (-3.0, 3.0),  # x 

@@ -8,6 +8,7 @@
 
 # Original implementations
 from .allocation import Allocation  # noqa: F401
+from .angular_velocity import AngularVelocityDynamics  # noqa: F401
 from .controllers import BodyRateController  # noqa: F401
 from .motor import Motor  # noqa: F401
 
@@ -29,4 +30,3 @@ from .px4_ctrl import (
     X500Config,
     ALL_CONFIGS,
 )  # noqa: F401
-

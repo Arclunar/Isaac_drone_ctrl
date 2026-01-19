@@ -11,11 +11,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import torch
+import isaaclab.utils.math as math_utils
 from isaaclab.assets import Articulation
 from isaaclab.managers import ActionTerm, ActionTermCfg
 from isaaclab.utils import configclass
 
-from dynamics import Allocation, BodyRateController, Motor
+from dynamics import Allocation, AngularVelocityDynamics, BodyRateController, Motor
 from utils.logger import log
 
 if TYPE_CHECKING:
@@ -92,6 +93,10 @@ class ControlAction(ActionTerm):
         self._processed_actions = torch.zeros(self.num_envs, 4, device=self.device)  # 处理后的动作
         self._thrust = torch.zeros(self.num_envs, 1, 3, device=self.device)  # 推力
         self._moment = torch.zeros(self.num_envs, 1, 3, device=self.device)  # 力矩
+        self._body_inertia_nominal = torch.tensor(
+            self.cfg.body_inertia, dtype=self._raw_actions.dtype, device=self.device
+        ).view(1, 3)
+        self._body_inertia_current = self._body_inertia_nominal.expand(self.num_envs, -1).clone()
 
         # 初始化分配器和电机模型
         self._allocation = Allocation(
@@ -125,6 +130,7 @@ class ControlAction(ActionTerm):
         ).view(1, 3)
         # 初始化机体角速度控制器
         self._body_rate_controller: BodyRateController | None = None
+        self._ang_vel_dynamics: AngularVelocityDynamics | None = None
         if self._control_mode == "body_rate":
             self._body_rate_controller = BodyRateController(
                 num_envs=self.num_envs,
@@ -142,6 +148,18 @@ class ControlAction(ActionTerm):
                 device=self.device,
                 dtype=self._raw_actions.dtype,
             )
+        elif self._control_mode == "ang_vel_dynamics":
+            self._ang_vel_dynamics = AngularVelocityDynamics(
+                num_envs=self.num_envs,
+                omega_n=self.cfg.omega_n,
+                zeta=self.cfg.zeta,
+                inertia=self.cfg.body_inertia,
+                dt=env.physics_dt,
+                device=self.device,
+                dtype=self._raw_actions.dtype,
+            )
+            if self.cfg.ang_vel_domain_randomization:
+                self.apply_domain_randomization(env_ids=self._robot._ALL_INDICES)
         elif self._control_mode != "motor":
             raise ValueError(f"Unsupported control_mode '{self.cfg.control_mode}'.")
         # 设置油门限制
@@ -259,6 +277,29 @@ class ControlAction(ActionTerm):
     def has_debug_vis_implementation(self) -> bool:
         return False
 
+    def apply_domain_randomization(self, env_ids=None) -> None:
+        if self._ang_vel_dynamics is None:
+            return
+        if env_ids is None:
+            env_ids = self._robot._ALL_INDICES
+        self._ang_vel_dynamics.apply_domain_randomization(
+            omega_n_offsets=getattr(self.cfg, "omega_n_offsets", None),
+            zeta_offsets=getattr(self.cfg, "zeta_offsets", None),
+            env_ids=env_ids,
+        )
+
+    def _refresh_body_inertia(self, env_ids: torch.Tensor | None = None) -> None:
+        inertias = self._robot.root_physx_view.get_inertias()
+        body_inertia = inertias[:, self._body_id, [0, 4, 8]]
+        body_inertia = body_inertia.to(device=self.device, dtype=self._raw_actions.dtype)
+
+        if env_ids is None:
+            self._body_inertia_current[:] = body_inertia
+            return
+
+        env_ids_tensor = torch.as_tensor(env_ids, device=self._body_inertia_current.device)
+        self._body_inertia_current[env_ids_tensor] = body_inertia[env_ids_tensor]
+
     """
     Operations.
     """
@@ -288,53 +329,102 @@ class ControlAction(ActionTerm):
             omega_ref = self.cfg.motor_omega_max * mapped
             # Store wrench_cmd as zeros for motor mode (no wrench command in this mode)
             self._wrench_cmd[:] = 0.0
-        else:
+            # Store expected motor speeds (before motor model)
+            self._omega_ref[:] = omega_ref
+            omega_real = self._motor.compute(omega_ref)
+            # Store actual motor speeds (after motor model)
+            self._omega_real[:] = omega_real
+            self._processed_actions = self._allocation.compute(omega_real)
+        elif self._control_mode == "body_rate":
             throttle_cmd = clamped[:, 0]
             throttle_frac = (throttle_cmd + 1.0) * 0.5
             throttle_frac = throttle_frac.clamp(0.0, 1.0)
             throttle_frac_scaled = self._throttle_min + throttle_frac * (self._throttle_max - self._throttle_min)
             self._throttle_frac[:] = throttle_frac_scaled.unsqueeze(-1) if throttle_frac_scaled.dim() == 1 else throttle_frac_scaled
-            
+
             total_thrust = throttle_frac_scaled * self._total_thrust_max
             self._total_thrust[:] = total_thrust.unsqueeze(-1) if total_thrust.dim() == 1 else total_thrust
 
             desired_rates = clamped[:, 1:] * self._max_body_rate
             self._desired_rates[:] = desired_rates
-            
+
             current_rates = self._robot.data.root_ang_vel_b
             if self._body_rate_controller is None:
                 raise RuntimeError("Body-rate controller not initialised.")
             torque_cmd = self._body_rate_controller.compute(current_rates, desired_rates)
             wrench_cmd = torch.cat([total_thrust.unsqueeze(1), torque_cmd], dim=1)
-            
+
             # Store wrench command (before motor model)
             self._wrench_cmd[:] = wrench_cmd
-            
-            omega_ref = self._allocation.omega_from_wrench(wrench_cmd, clamp=(0.0, self._max_motor_thrust_value))
+            omega_ref = self._allocation.omega_from_wrench(
+                wrench_cmd, clamp=(0.0, self._max_motor_thrust_value)
+            )
+            # Store expected motor speeds (before motor model)
+            self._omega_ref[:] = omega_ref
+            omega_real = self._motor.compute(omega_ref)
+            # Store actual motor speeds (after motor model)
+            self._omega_real[:] = omega_real
+            self._processed_actions = self._allocation.compute(omega_real)
 
             log(self._env, ["throttle_cmd"], total_thrust.unsqueeze(1))
             log(self._env, ["rate_cmd_x", "rate_cmd_y", "rate_cmd_z"], desired_rates)
             log(self._env, ["torque_cmd_x", "torque_cmd_y", "torque_cmd_z"], torque_cmd)
+        elif self._control_mode == "ang_vel_dynamics":
+            throttle_cmd = clamped[:, 0]
+            throttle_frac = (throttle_cmd + 1.0) * 0.5
+            throttle_frac = throttle_frac.clamp(0.0, 1.0)
+            throttle_frac_scaled = self._throttle_min + throttle_frac * (self._throttle_max - self._throttle_min)
+            self._throttle_frac[:] = throttle_frac_scaled.unsqueeze(-1) if throttle_frac_scaled.dim() == 1 else throttle_frac_scaled
 
-        # Store expected motor speeds (before motor model)
-        self._omega_ref[:] = omega_ref
-        
-        omega_real = self._motor.compute(omega_ref)
-        
-        # Store actual motor speeds (after motor model)
-        self._omega_real[:] = omega_real
-        
-        self._processed_actions = self._allocation.compute(omega_real)
+            total_thrust = throttle_frac_scaled * self._total_thrust_max
+            self._total_thrust[:] = total_thrust.unsqueeze(-1) if total_thrust.dim() == 1 else total_thrust
+
+            desired_rates = clamped[:, 1:] * self._max_body_rate
+            self._desired_rates[:] = desired_rates
+
+            if self._ang_vel_dynamics is None:
+                raise RuntimeError("Angular velocity dynamics not initialised.")
+            torque_out = self._ang_vel_dynamics.compute(
+                desired_rates, inertia=self._body_inertia_current
+            )
+            wrench_cmd = torch.cat([total_thrust.unsqueeze(1), torque_out], dim=1)
+
+            # Store wrench command (before motor model)
+            self._wrench_cmd[:] = wrench_cmd
+            self._omega_ref.zero_()
+            self._omega_real.zero_()
+            self._processed_actions[:, 0] = total_thrust
+            self._processed_actions[:, 1:] = torque_out
+
+            log(self._env, ["throttle_cmd"], total_thrust.unsqueeze(1))
+            log(self._env, ["rate_cmd_x", "rate_cmd_y", "rate_cmd_z"], desired_rates)
+            log(self._env, ["torque_cmd_x", "torque_cmd_y", "torque_cmd_z"], torque_out)
+        else:
+            raise RuntimeError(f"Unsupported control_mode '{self.cfg.control_mode}'.")
 
         # 记录调试信息
         log(self._env, ["a1", "a2", "a3", "a4"], self._raw_actions)
-        log(self._env, ["w1", "w2", "w3", "w4"], omega_real)
+        log(self._env, ["w1", "w2", "w3", "w4"], self._omega_real)
 
     def apply_actions(self):
         # 应用处理后的动作到机器人
-        self._thrust[:, 0, 2] = self._processed_actions[:, 0]
-        self._moment[:, 0, :] = self._processed_actions[:, 1:]
-        self._robot.set_external_force_and_torque(self._thrust, self._moment, body_ids=self._body_id)
+        if self._control_mode == "ang_vel_dynamics":
+            self._thrust[:, 0, 2] = self._processed_actions[:, 0]
+            self._moment.zero_()
+            self._robot.set_external_force_and_torque(self._thrust, self._moment, body_ids=self._body_id)
+
+            if self._ang_vel_dynamics is None:
+                raise RuntimeError("Angular velocity dynamics not initialised.")
+            ang_vel_b = self._ang_vel_dynamics.angular_velocity
+            root_quat_w = self._robot.data.root_quat_w
+            ang_vel_w = math_utils.quat_apply(root_quat_w, ang_vel_b)
+            root_lin_vel_w = self._robot.data.root_lin_vel_w
+            root_vel_w = torch.cat([root_lin_vel_w, ang_vel_w], dim=1)
+            self._robot.write_root_velocity_to_sim(root_vel_w)
+        else:
+            self._thrust[:, 0, 2] = self._processed_actions[:, 0]
+            self._moment[:, 0, :] = self._processed_actions[:, 1:]
+            self._robot.set_external_force_and_torque(self._thrust, self._moment, body_ids=self._body_id)
 
         self._elapsed_time += self._env.physics_dt
         log(self._env, ["time"], self._elapsed_time)
@@ -362,6 +452,9 @@ class ControlAction(ActionTerm):
         # self._robot.write_root_pose_to_sim(default_root_state[:, :7], env_ids)
         # self._robot.write_root_velocity_to_sim(default_root_state[:, 7:], env_ids)
         self._robot.write_joint_state_to_sim(joint_pos, joint_vel, None, env_ids)
+        if self._ang_vel_dynamics is not None:
+            self._ang_vel_dynamics.reset(env_ids)
+            self._refresh_body_inertia(env_ids)
 
 
 @configclass
@@ -383,9 +476,10 @@ class ControlActionCfg(ActionTermCfg):
     """Rate controller configuration object. If None, uses X500_RATE_CONTROLLER_CONFIG from config/x500_config.py.
     All PID gains, integral limits, and angular acceleration filter parameters are automatically loaded from this config."""
     use_motor_model: bool = False
-    """Flag to determine if motor delay is bypassed. Auto-loaded from rate_controller_config."""
+    """Flag to determine if motor delay is bypassed (ignored in ang_vel_dynamics). Auto-loaded from rate_controller_config."""
     control_mode: str = "body_rate"
-    """Control strategy: 'motor' for direct rotor commands, 'body_rate' for throttle + rate commands."""
+    """Control strategy: 'motor' for direct rotor commands, 'body_rate' for throttle + rate commands,
+    'ang_vel_dynamics' for second-order angular velocity dynamics."""
     
     # PID rate controller gains (automatically set from rate_controller_config)
     rate_p_gains: tuple[float, float, float] = (0.5, 0.5, 0.05)
@@ -408,6 +502,17 @@ class ControlActionCfg(ActionTermCfg):
     """Maximum absolute commanded body rates in rad/s. Auto-loaded from rate_controller_config."""
     throttle_limits: tuple[float, float] = (0.0, 1.0)
     """Throttle fraction limits applied after action mapping. Auto-loaded from rate_controller_config."""
+
+    omega_n: tuple[float, float, float] = (100.0, 100.0, 10.0)
+    """Natural frequencies [rad/s] for angular velocity dynamics (ang_vel_dynamics mode)."""
+    zeta: tuple[float, float, float] = (0.7, 0.7, 2.0)
+    """Damping ratios for angular velocity dynamics (ang_vel_dynamics mode)."""
+    omega_n_offsets: tuple = ((-10.0, 10.0), (-10.0, 10.0), (-1.0, 1.0))
+    """Domain randomization offsets for omega_n in ang_vel_dynamics mode."""
+    zeta_offsets: tuple[float, float] = (0.0, 0.0)
+    """Domain randomization offsets for zeta in ang_vel_dynamics mode."""
+    ang_vel_domain_randomization: bool = False
+    """Enable domain randomization for ang_vel_dynamics parameters."""
     
     # The following parameters are automatically set from physics_config during initialization
     # They are defined here for type hinting and documentation purposes only
