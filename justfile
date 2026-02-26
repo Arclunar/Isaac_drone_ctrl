@@ -8,12 +8,12 @@ set shell := ['bash', '-ic']
 # =============================================================================
 
 build:
-    docker build -f docker/isaacsim5_0_0.dockerfile \
+    docker build -f docker/isaacsim4_5_0.dockerfile \
     --network=host \
-    -t isaacsim5:v0 .
+    -t isaacsim4:v0 .
 
-sim:
-    docker run --name isaacsim5 -it --privileged --gpus all --network host \
+run-sim:
+    docker run --name isaacsim4 -it --privileged --gpus all --network host \
     --rm \
     --entrypoint bash \
     -e ACCEPT_EULA=Y -e PRIVACY_CONSENT=Y \
@@ -30,10 +30,10 @@ sim:
     -v ~/docker/isaac-sim/documents:/root/Documents:rw \
     -v $(pwd):/workspace/isaac_drone_ctrl:rw \
     --workdir /workspace/isaac_drone_ctrl \
-    isaacsim5:v0
+    isaacsim4:v0
 
-enter:
-    docker exec -it isaacsim5 bash
+enter-sim:
+    docker exec -it isaacsim4 bash
 
 # =============================================================================
 # 标准位置控制环境

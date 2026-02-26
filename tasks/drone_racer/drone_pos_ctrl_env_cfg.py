@@ -31,7 +31,7 @@ from isaaclab.envs.mdp.events import randomize_rigid_body_mass  # 域随机化�
 from . import mdp
 from assets.five_in_drone import FIVE_IN_DRONE  # isort:skip
 from .config.x500_config import X500_CONFIG, X500_RATE_CONTROLLER_CONFIG  # isort:skip
-
+from .config.c5_lidar_config import C5_LIDAR_CONFIG, C5_LIDAR_RATE_CONTROLLER_CONFIG  # isort:skip  
 
 @configclass
 class DronePositionControlSceneCfg(InteractiveSceneCfg):
@@ -63,22 +63,26 @@ class DronePositionControlSceneCfg(InteractiveSceneCfg):
 @configclass
 class ActionsCfg:
     control_action: mdp.ControlActionCfg = mdp.ControlActionCfg(
-        physics_config=X500_CONFIG,
-        rate_controller_config=X500_RATE_CONTROLLER_CONFIG,
-        control_mode="ang_vel_dynamics",
-        # control_mode="body_rate",
-        ang_vel_domain_randomization=True
+        # physics_config=X500_CONFIG,
+        # rate_controller_config=X500_RATE_CONTROLLER_CONFIG,
+        physics_config=C5_LIDAR_CONFIG,
+        rate_controller_config=C5_LIDAR_RATE_CONTROLLER_CONFIG,
+        # control_mode="ang_vel_dynamics",
+        control_mode="body_rate",
+        ang_vel_domain_randomization=False
     )
 
 
 @configclass
 class ActionsCfg_PLAY:
     control_action: mdp.ControlActionCfg = mdp.ControlActionCfg(
-        physics_config=X500_CONFIG,
-        rate_controller_config=X500_RATE_CONTROLLER_CONFIG,
+        # physics_config=X500_CONFIG,
+        # rate_controller_config=X500_RATE_CONTROLLER_CONFIG,
+        physics_config=C5_LIDAR_CONFIG,
+        rate_controller_config=C5_LIDAR_RATE_CONTROLLER_CONFIG,
         # control_mode="ang_vel_dynamics",
         control_mode="body_rate",
-        ang_vel_domain_randomization=True
+        ang_vel_domain_randomization=False
     )
 
 
@@ -88,26 +92,26 @@ class ObservationsCfg:
     class PolicyCfg(ObsGroup):
         lin_vel_b = ObsTerm(
             func=mdp.root_lin_vel_b,
-            noise=GaussianNoiseCfg(mean=0.0, std=0.1)
+            noise=GaussianNoiseCfg(mean=0.0, std=0.01)
         )
         proj_gravity_b = ObsTerm(
             func=mdp.projected_gravity_b,
-            noise=UniformNoiseCfg(n_min=-0.2, n_max=0.2)
+            noise=UniformNoiseCfg(n_min=-0.01, n_max=0.01)
         )
         ang_vel_b = ObsTerm(
             func=mdp.root_ang_vel_b,
-            noise=GaussianNoiseCfg(mean=0.0, std=0.1)
+            noise=GaussianNoiseCfg(mean=0.0, std=0.01)
         )
 
         target_pos_b = ObsTerm(
             func=mdp.target_distance_vector_b,
             params={"command_name": "position_command"},
-            noise=GaussianNoiseCfg(mean=0.0, std=0.1)
+            noise=GaussianNoiseCfg(mean=0.0, std=0.01)
         )
 
         current_yaw_direction = ObsTerm(
             func=mdp.current_yaw_direction_w,
-            noise=GaussianNoiseCfg(mean=0.0, std=0.1)
+            noise=GaussianNoiseCfg(mean=0.0, std=0.01)
         )
 
         target_yaw_w = ObsTerm(
@@ -120,7 +124,7 @@ class ObservationsCfg:
         # height = ObsTerm(func=mdp.height_above_ground)
 
         def __post_init__(self) -> None:
-            self.enable_corruption = False  # 启用观测噪声
+            self.enable_corruption = True
             self.concatenate_terms = True
 
     @configclass
@@ -214,7 +218,7 @@ class EventCfg:
             "asset_cfg_name": "robot",
             "body_name": "body",
             "mass_scale_range": (0.95, 1.05),  # ±5% 质量和惯量随机化
-            "physics_config": X500_CONFIG,  # 使用 X500 配置
+            "physics_config": C5_LIDAR_CONFIG, 
         },
     )
 
@@ -263,7 +267,7 @@ class EventCfg_PLAY:
             "asset_cfg_name": "robot",
             "body_name": "body",
             "mass_scale_range": (0.95, 1.05),  # 固定质量和惯量
-            "physics_config": X500_CONFIG,  # 使用 X500 配置
+            "physics_config": C5_LIDAR_CONFIG, 
         },
     )
 
@@ -327,17 +331,30 @@ class RewardsCfg:
     )
 
     # 改进的到达目标奖励与yaw奖励相乘
-    reach_target_yaw_combined = RewTerm(
-        func=mdp.reach_target_yaw_combined_reward,
-        weight=1.0,
+    # reach_target_yaw_combined = RewTerm(
+    #     func=mdp.reach_target_yaw_combined_reward,
+    #     weight=1.0,
+    #     params={
+    #         "command_name": "position_command",
+    #         "tolerance": 10.0,  # 切换到指数奖励的距离阈值（米）
+    #         "progress_scale": 1.0,  # 进步奖励的缩放因子
+    #         "exponential_scale": 3.0,  # 指数奖励的增长速度
+    #         "use_yaw_error": False
+    #     }
+    # )
+
+    # 纯指数接近奖励：越接近目标奖励越大，无progress/yaw
+    reach_target_reward = RewTerm(
+        func=mdp.reach_target_exponential_reward,
+        weight=10.0,
         params={
             "command_name": "position_command",
-            "tolerance": 10.0,  # 切换到指数奖励的距离阈值（米）
-            "progress_scale": 1.0,  # 进步奖励的缩放因子
-            "exponential_scale": 3.0,  # 指数奖励的增长速度
-            "use_yaw_error": False
+            "tolerance": 10.0,  # 距离归一化因子（米）
+            "exponential_scale": 3.0,  # 指数增长速度
         }
     )
+
+
 
 @configclass
 class TerminationsCfg:

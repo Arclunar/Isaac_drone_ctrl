@@ -408,6 +408,42 @@ def reach_target_yaw_combined_reward(
     return combined_reward
 
 
+def reach_target_exponential_reward(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    tolerance: float = 1.5,
+    exponential_scale: float = 3.0,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Exponential reward that increases rapidly as the drone approaches the target.
+
+    Uses only the exponential component: exp(-scale * distance / tolerance),
+    shifted so that the reward is 0 at the tolerance boundary and approaches
+    a maximum as distance approaches 0.
+
+    Args:
+        env: Environment
+        command_name: Command name to get target position
+        tolerance: Distance normalization factor (meters)
+        exponential_scale: Controls how steeply reward rises near the target
+        asset_cfg: Asset configuration
+
+    Returns:
+        Exponential proximity reward, 0 at tolerance boundary, max near target
+    """
+    asset: RigidObject = env.scene[asset_cfg.name]
+
+    target_pos = env.command_manager.get_term(command_name).command[:, :3]
+    current_pos = asset.data.root_pos_w
+    current_distance = torch.norm(current_pos - target_pos, dim=1)
+
+    exponential_reward = torch.exp(-exponential_scale * current_distance / tolerance)
+    baseline_at_boundary = torch.exp(torch.tensor(-exponential_scale, device=current_distance.device))
+    shifted_exponential = exponential_reward - baseline_at_boundary
+
+    return shifted_exponential
+
+
 def action_rate_l2_clamped(env: ManagerBasedRLEnv) -> torch.Tensor:
     """Penalize large differences between consecutive actions using L2 norm.
     

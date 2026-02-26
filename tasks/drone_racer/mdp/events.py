@@ -219,6 +219,18 @@ def randomize_drone_mass_inertia(
         inertias[env_id, body_idx, 6] = 0.0  # Izx
         inertias[env_id, body_idx, 7] = 0.0  # Izy
     
+    # Set very small scale for non-body links (propellers etc.)
+    # to make them negligible in the physics simulation
+    propeller_scale = 0.001
+    propeller_names = ["prop1", "prop2", "prop3", "prop4"]
+    for prop_name in propeller_names:
+        try:
+            prop_idx = asset.body_names.index(prop_name)
+            masses[env_ids, prop_idx] = masses[env_ids, prop_idx] * propeller_scale
+            inertias[env_ids, prop_idx] = inertias[env_ids, prop_idx] * propeller_scale
+        except ValueError:
+            pass
+
     # Set only masses and inertias back to simulation (only for env_ids)
     asset.root_physx_view.set_masses(masses, env_ids)
     asset.root_physx_view.set_inertias(inertias, env_ids)

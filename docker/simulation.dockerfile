@@ -55,8 +55,19 @@ RUN ln -sf ${ISAACSIM_ROOT_PATH} ${ISAACLAB_PATH}/_isaac_sim
 RUN ${ISAACLAB_PATH}/isaaclab.sh -p -m pip install --upgrade pip && \
     ${ISAACLAB_PATH}/isaaclab.sh -p -m pip install toml SciencePlots pxr pytest lark
 
+# Fix flatdict installation issue by downgrading setuptools and pre-installing flatdict
+RUN ${ISAACLAB_PATH}/isaaclab.sh -p -m pip install setuptools==65.5.0 wheel
+
 RUN --mount=type=cache,target=/var/cache/apt \
     ${ISAACLAB_PATH}/isaaclab.sh -p ${ISAACLAB_PATH}/tools/install_deps.py apt ${ISAACLAB_PATH}/source
+
+# Pre-install flatdict with --no-build-isolation to avoid pkg_resources issue
+RUN cd /tmp && \
+    wget -q https://files.pythonhosted.org/packages/source/f/flatdict/flatdict-4.0.1.tar.gz && \
+    tar -xzf flatdict-4.0.1.tar.gz && \
+    cd flatdict-4.0.1 && \
+    ${ISAACLAB_PATH}/isaaclab.sh -p -m pip install . --no-build-isolation && \
+    cd /tmp && rm -rf flatdict-4.0.1*
 
 RUN mkdir -p ${ISAACSIM_ROOT_PATH}/kit/cache && \
     mkdir -p ${DOCKER_USER_HOME}/.cache/ov && \

@@ -70,7 +70,10 @@ if args_cli.distributed and version.parse(installed_version) < version.parse(RSL
 """Rest everything follows."""
 
 import gymnasium as gym
+import inspect
 import os
+from pathlib import Path
+import shutil
 import torch
 from datetime import datetime
 
@@ -127,17 +130,36 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         env_cfg.seed = seed
         agent_cfg.seed = seed
 
-    # specify directory for logging experiments
-    log_root_path = os.path.join("logs", "rsl_rl", agent_cfg.experiment_name)
-    log_root_path = os.path.abspath(log_root_path)
-    print(f"[INFO] Logging experiment in directory: {log_root_path}")
+    # specify directory for logging experiments (with auto-numbered prefix)
+    base_log_path = Path("logs", "rsl_rl").resolve()
+
+    if agent_cfg.resume:
+        # Search for existing experiment directory matching the name
+        matching_dirs = [d for d in base_log_path.glob(f"*_{agent_cfg.experiment_name}") if d.is_dir()]
+        if matching_dirs:
+            log_root_path = sorted(matching_dirs)[-1]
+            numbered_experiment_name = log_root_path.name
+            print(f"[INFO] Resuming experiment from directory: {log_root_path}")
+        else:
+            raise ValueError(f"Cannot find existing experiment directory for: {agent_cfg.experiment_name}")
+    else:
+        # Count existing experiment folders to generate sequential number
+        experiment_number = 0
+        if base_log_path.exists():
+            experiment_number = len([d for d in base_log_path.iterdir() if d.is_dir()])
+        numbered_experiment_name = f"{experiment_number + 1:03d}_{agent_cfg.experiment_name}"
+        log_root_path = base_log_path / numbered_experiment_name
+        print(f"[INFO] Logging experiment in directory: {log_root_path}")
+
+    agent_cfg.experiment_name = numbered_experiment_name
+
     # specify directory for logging runs: {time-stamp}_{run_name}
     log_dir = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     # This way, the Ray Tune workflow can extract experiment name.
     print(f"Exact experiment name requested from command line: {log_dir}")
     if agent_cfg.run_name:
         log_dir += f"_{agent_cfg.run_name}"
-    log_dir = os.path.join(log_root_path, log_dir)
+    log_dir = str(log_root_path / log_dir)
 
     # create isaac environment
     env = gym.make(args_cli.task, cfg=env_cfg, render_mode="rgb_array" if args_cli.video else None)
@@ -148,7 +170,7 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
 
     # save resume path before creating a new log_dir
     if agent_cfg.resume or agent_cfg.algorithm.class_name == "Distillation":
-        resume_path = get_checkpoint_path(log_root_path, agent_cfg.load_run, agent_cfg.load_checkpoint)
+        resume_path = get_checkpoint_path(str(log_root_path), agent_cfg.load_run, agent_cfg.load_checkpoint)
 
     # wrap for video recording
     if args_cli.video:
@@ -180,6 +202,20 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     dump_yaml(os.path.join(log_dir, "params", "agent.yaml"), agent_cfg)
     dump_pickle(os.path.join(log_dir, "params", "env.pkl"), env_cfg)
     dump_pickle(os.path.join(log_dir, "params", "agent.pkl"), agent_cfg)
+
+    # copy the original config Python source files into params/ for reproducibility
+    try:
+        env_cfg_source = inspect.getfile(type(env_cfg))
+        agent_cfg_source = inspect.getfile(type(agent_cfg))
+        params_dir = Path(log_dir) / "params"
+        params_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(env_cfg_source, params_dir / Path(env_cfg_source).name)
+        shutil.copy2(agent_cfg_source, params_dir / Path(agent_cfg_source).name)
+        print(f"[INFO] Saved config source files to {params_dir}:")
+        print(f"  - {Path(env_cfg_source).name}")
+        print(f"  - {Path(agent_cfg_source).name}")
+    except Exception as e:
+        print(f"[WARNING] Failed to copy config source files: {e}")
 
     # run training
     runner.learn(num_learning_iterations=agent_cfg.max_iterations, init_at_random_ep_len=True)
