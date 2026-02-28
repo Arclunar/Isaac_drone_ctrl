@@ -18,7 +18,7 @@ parser = argparse.ArgumentParser(description="Test angular velocity response wit
 parser.add_argument("--config", type=str, default="test_config/test_config.yaml", help="Path to YAML configuration file. Defaults to test_config/test_config.yaml")
 parser.add_argument("--disable_fabric", action="store_true", default=False, help="Disable fabric and use USD I/O operations.")
 parser.add_argument("--hover_height", type=float, default=1.5, help="Hover height in meters.")
-parser.add_argument("--test_duration", type=float, default=60.0, help="Test duration in seconds.")
+parser.add_argument("--test_duration", type=float, default=6000.0, help="Test duration in seconds.")
 parser.add_argument("--real_time", action="store_true", default=True, help="Run simulation in real-time.")
 parser.add_argument("--disable_logging", action="store_true", default=True, help="Disable data logging to file (only use ROS2).")
 parser.add_argument("--disable_stats", action="store_true", default=True, help="Disable statistics collection for better performance.")
@@ -80,10 +80,12 @@ simulation_app = app_launcher.app
 """Rest everything follows."""
 
 import gymnasium as gym
+import re
 import time
 import torch
 import numpy as np
 from collections import deque
+from pathlib import Path
 
 from rsl_rl.runners import OnPolicyRunner
 from isaaclab.envs import DirectMARLEnv, multi_agent_to_single_agent
@@ -100,6 +102,35 @@ import tasks
 
 # Import test utilities
 from test_utils import DataLogger, ROS2Manager, PhysicsInspector, MassRandomizer
+
+
+def find_latest_checkpoint(base_dir: str = "logs/rsl_rl") -> str | None:
+    """Find the latest checkpoint from the last numbered experiment directory.
+
+    Searches logs/rsl_rl/ for the highest-numbered NNN_xxx directory,
+    then finds the latest model_*.pt file by modification time.
+
+    Returns:
+        Path to the latest model_*.pt checkpoint, or None if not found.
+    """
+    base = Path(base_dir).resolve()
+    if not base.exists():
+        return None
+
+    # Find all numbered dirs (NNN_xxx pattern), pick the last one
+    numbered_dirs = [d for d in sorted(base.iterdir()) if d.is_dir() and re.match(r'^\d{3}_', d.name)]
+    if not numbered_dirs:
+        return None
+
+    experiment_dir = numbered_dirs[-1]
+
+    # Find all model_*.pt files recursively, pick the latest by modification time
+    model_files = list(experiment_dir.rglob("model_*.pt"))
+    if not model_files:
+        return None
+
+    latest_model = max(model_files, key=lambda f: f.stat().st_mtime)
+    return str(latest_model)
 
 
 def parse_observation_terms(env_cfg):
@@ -125,7 +156,7 @@ def parse_observation_terms(env_cfg):
             'target_pos_b': 3,
             'current_yaw_direction': 2,
             'target_yaw_w': 2,
-            'actions': 4,
+            'last_actions': 4,
             'attitude': 4,
             'height': 1,
             'position': 3,
@@ -134,17 +165,26 @@ def parse_observation_terms(env_cfg):
             'projected_gravity': 3,
         }
         
-        # Iterate through all attributes in policy config
+        # IMPORTANT: Use __dataclass_fields__ to preserve definition order.
+        # dir() returns alphabetical order which does NOT match the tensor layout.
+        # The observation tensor is concatenated in the order fields are defined in the config class.
         current_index = 0
-        for attr_name in dir(policy_cfg):
+        if hasattr(policy_cfg, '__dataclass_fields__'):
+            ordered_fields = list(policy_cfg.__dataclass_fields__.keys())
+        else:
+            # Fallback: use dir() but warn about potential ordering issues
+            print("[WARNING] Cannot determine field definition order, falling back to dir() (may be incorrect!)")
+            ordered_fields = dir(policy_cfg)
+        
+        for attr_name in ordered_fields:
             # Skip private/magic methods and post_init
-            if attr_name.startswith('_') or attr_name == 'concatenate_terms' or attr_name == 'enable_corruption':
+            if attr_name.startswith('_') or attr_name in ('concatenate_terms', 'enable_corruption'):
                 continue
             
-            attr = getattr(policy_cfg, attr_name)
+            attr = getattr(policy_cfg, attr_name, None)
             
             # Check if it's an ObservationTermCfg
-            if hasattr(attr, 'func'):
+            if attr is not None and hasattr(attr, 'func'):
                 # Get dimension from our map
                 dim = obs_dim_map.get(attr_name, None)
                 if dim is not None:
@@ -154,6 +194,8 @@ def parse_observation_terms(env_cfg):
                     }
                     current_index += dim
                     print(f"[INFO] Found observation term: {attr_name} (dim={dim}, index={obs_terms[attr_name]['index']})")
+                else:
+                    print(f"[WARNING] Unknown observation term dimension: {attr_name}, skipping")
     
     return obs_terms
 
@@ -178,7 +220,7 @@ def extract_observations_from_tensor(policy_obs, obs_terms):
         'target_pos_b': 'target_pos_b',
         'current_yaw_direction': 'current_yaw_direction',
         'target_yaw_w': 'target_yaw_direction',
-        'actions': 'last_action',
+        'last_actions': 'last_action',
         'height': 'height',
     }
     
@@ -261,7 +303,14 @@ def main():
     if args_cli.checkpoint:
         resume_path = retrieve_file_path(args_cli.checkpoint)
     else:
-        resume_path = get_checkpoint_path(log_root_path, agent_cfg.load_run, agent_cfg.load_checkpoint)
+        # Auto-detect: find latest checkpoint from last numbered experiment
+        auto_path = find_latest_checkpoint()
+        if auto_path:
+            resume_path = auto_path
+            print(f"[INFO] Auto-detected latest checkpoint: {resume_path}")
+        else:
+            # Fallback to original behavior
+            resume_path = get_checkpoint_path(log_root_path, agent_cfg.load_run, agent_cfg.load_checkpoint)
     
     print(f"[INFO] Loading model checkpoint from: {resume_path}")
     

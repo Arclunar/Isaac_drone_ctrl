@@ -26,6 +26,10 @@ parser.add_argument("--task", type=str, default=None, help="Name of the task.")
 parser.add_argument("--seed", type=int, default=None, help="Seed used for the environment")
 parser.add_argument("--max_iterations", type=int, default=None, help="RL Policy training iterations.")
 parser.add_argument(
+    "--load_from", type=str, default=None,
+    help="Path to a checkpoint to load weights from (starts a NEW experiment, not resume).",
+)
+parser.add_argument(
     "--distributed", action="store_true", default=False, help="Run training with multiple GPUs or nodes."
 )
 # append RSL-RL cli arguments
@@ -74,6 +78,7 @@ import inspect
 import os
 from pathlib import Path
 import shutil
+import stat
 import torch
 from datetime import datetime
 
@@ -103,6 +108,35 @@ torch.backends.cudnn.deterministic = False
 torch.backends.cudnn.benchmark = False
 
 import tasks
+
+# Make all files created by this process world-writable (rwxrwxrwx for dirs, rw-rw-rw- for files)
+# so that non-root users on the host can delete logs produced inside a Docker container.
+os.umask(0o000)
+
+
+def make_world_writable(path: str | Path):
+    """Recursively set all files and dirs under path to be world-writable (a+w)."""
+    path = Path(path)
+    if not path.exists():
+        return
+    for root, dirs, files in os.walk(path):
+        for d in dirs:
+            dp = os.path.join(root, d)
+            try:
+                os.chmod(dp, os.stat(dp).st_mode | stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)
+            except OSError:
+                pass
+        for f in files:
+            fp = os.path.join(root, f)
+            try:
+                os.chmod(fp, os.stat(fp).st_mode | stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)
+            except OSError:
+                pass
+    # Also set the root dir itself
+    try:
+        os.chmod(str(path), os.stat(str(path)).st_mode | stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)
+    except OSError:
+        pass
 
 
 @hydra_task_config(args_cli.task, "rsl_rl_cfg_entry_point")
@@ -169,8 +203,16 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         env = multi_agent_to_single_agent(env)
 
     # save resume path before creating a new log_dir
-    if agent_cfg.resume or agent_cfg.algorithm.class_name == "Distillation":
+    if args_cli.load_from:
+        # --load_from: load arbitrary checkpoint into a fresh experiment
+        resume_path = Path(args_cli.load_from).resolve()
+        if not resume_path.exists():
+            raise FileNotFoundError(f"Checkpoint not found: {resume_path}")
+        print(f"[INFO] Will load weights from: {resume_path} (new experiment, not resume)")
+    elif agent_cfg.resume or agent_cfg.algorithm.class_name == "Distillation":
         resume_path = get_checkpoint_path(str(log_root_path), agent_cfg.load_run, agent_cfg.load_checkpoint)
+    else:
+        resume_path = None
 
     # wrap for video recording
     if args_cli.video:
@@ -192,9 +234,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # write git state to logs
     runner.add_git_repo_to_log(__file__)
     # load the checkpoint
-    if agent_cfg.resume or agent_cfg.algorithm.class_name == "Distillation":
+    if resume_path is not None:
         print(f"[INFO]: Loading model checkpoint from: {resume_path}")
-        # load previously trained model
         runner.load(resume_path)
 
     # dump the configuration into log-directory
@@ -218,7 +259,11 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         print(f"[WARNING] Failed to copy config source files: {e}")
 
     # run training
-    runner.learn(num_learning_iterations=agent_cfg.max_iterations, init_at_random_ep_len=True)
+    try:
+        runner.learn(num_learning_iterations=agent_cfg.max_iterations, init_at_random_ep_len=True)
+    finally:
+        # make all log files world-writable for easy cleanup, even if training is interrupted
+        make_world_writable(log_root_path)
 
     # close the simulator
     env.close()

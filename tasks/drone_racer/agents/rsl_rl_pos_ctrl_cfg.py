@@ -12,13 +12,13 @@ from isaaclab_rl.rsl_rl import RslRlOnPolicyRunnerCfg, RslRlPpoActorCriticCfg, R
 class DronePosCtrlPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     num_steps_per_env = 32
     max_iterations = 1000
-    save_interval = 250
+    save_interval = 200
     experiment_name = "drone_pos_ctrl"
     empirical_normalization = False
     policy = RslRlPpoActorCriticCfg(
         init_noise_std=1.0,
-        actor_hidden_dims=[256, 256, 256],
-        critic_hidden_dims=[256, 256, 256],
+        actor_hidden_dims=[128, 128, 128],
+        critic_hidden_dims=[128, 128, 128], # 丰兄：层间加layer norm能提高性能
         activation="elu",
         # # Use log-space std to prevent negative values
         # noise_std_type="log",

@@ -109,8 +109,8 @@ def position_control_success(
 
 def flyaway_position_control(
     env: ManagerBasedRLEnv,
-    distance: float = 10.0,
-    height_range: tuple[float, float] = (-1.0, 10.0),
+    target_xy_dis_max: float = 10.0,
+    target_z_range: tuple[float, float] = (-1.0, 10.0),
     command_name: str = "position_command",
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
 ) -> torch.Tensor:
@@ -120,8 +120,8 @@ def flyaway_position_control(
 
     Args:
         env: Environment
-        distance: Maximum horizontal distance from target (meters)
-        height_range: Allowed height range (meters)
+        target_xy_dis_max: Maximum horizontal distance from target (meters)
+        target_z_range: Allowed height range relative to target (meters)
         command_name: Command name to get target position
         asset_cfg: Asset configuration
 
@@ -137,10 +137,10 @@ def flyaway_position_control(
 
     # check horizontal distance from target
     horizontal_distance = torch.norm(current_pos[:, :2] - target_pos[:, :2], dim=1)
-    horizontal_condition = horizontal_distance > distance
+    horizontal_condition = horizontal_distance > target_xy_dis_max
 
     # check height range from target
-    height_condition = (current_pos[:, 2] - target_pos[:, 2] < height_range[0]) | (current_pos[:, 2] - target_pos[:, 2] > height_range[1])
+    height_condition = (current_pos[:, 2] - target_pos[:, 2] < target_z_range[0]) | (current_pos[:, 2] - target_pos[:, 2] > target_z_range[1])
 
     # terminate when any condition is met
     flyaway = horizontal_condition | height_condition
@@ -148,38 +148,33 @@ def flyaway_position_control(
     return flyaway
 
 
-def orientation_limit_exceeded(
+def ter_excess_tilt(
     env: ManagerBasedRLEnv,
-    max_tilt_angle: float = 1.047,  # 60 degrees
+    max_tilt_degrees: float = 60.0,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
 ) -> torch.Tensor:
-    """Orientation limit exceeded termination condition.
+    """Hard termination when drone tilt angle exceeds limit.
 
-    Terminates when drone tilt angle exceeds limit.
+    Calculates tilt angle between body z-axis and world z-axis.
 
     Args:
         env: Environment
-        max_tilt_angle: Maximum tilt angle (radians)
+        max_tilt_degrees: Maximum tilt angle (degrees)
         asset_cfg: Asset configuration
 
     Returns:
-        True when orientation limit exceeded, False otherwise
+        True when tilt exceeds limit, False otherwise
     """
-    # extract the used quantities
     asset: RigidObject = env.scene[asset_cfg.name]
-
-    # get current orientation quaternion
     quat = asset.data.root_quat_w
 
-    # calculate tilt angle (from gravity vector)
-    gravity_world = torch.tensor([0.0, 0.0, -1.0], device=quat.device).unsqueeze(0).expand(quat.shape[0], -1)
-    gravity_body = math_utils.quat_rotate(math_utils.quat_inv(quat), gravity_world)
-    tilt_angle = torch.acos(torch.clamp(gravity_body[:, 2], -1.0, 1.0))
+    # Calculate tilt: angle between body z-axis and world z-axis
+    body_z = torch.tensor([0.0, 0.0, 1.0], device=quat.device).unsqueeze(0).expand(quat.shape[0], -1)
+    body_z_world = math_utils.quat_rotate(quat, body_z)
+    tilt_angle = torch.acos(torch.clamp(body_z_world[:, 2], -1.0, 1.0))
 
-    # check if exceeds maximum tilt angle
-    exceeded = tilt_angle > max_tilt_angle
-
-    return exceeded
+    max_tilt_rad = max_tilt_degrees * torch.pi / 180.0
+    return tilt_angle > max_tilt_rad
 
 
 def position_yaw_control_success(

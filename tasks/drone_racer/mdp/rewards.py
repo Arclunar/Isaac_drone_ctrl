@@ -234,15 +234,15 @@ def distance_reward(
     return reward
 
 
-def excess_tilt_penalty(
+def pen_excess_tilt(
     env: ManagerBasedRLEnv,
-    max_tilt_degrees: float = 30.0,  # degrees
+    max_tilt_degrees: float = 30.0,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
 ) -> torch.Tensor:
-    """Stability reward that penalizes excessive tilt using dot product.
+    """Penalize excessive tilt with quadratic penalty.
 
-    Calculates the dot product between the drone's body z-axis and world up vector (0,0,1).
-    When tilt exceeds max_tilt_degrees, provides a penalty proportional to the excess.
+    Calculates tilt angle between body z-axis and world z-axis.
+    When tilt exceeds max_tilt_degrees, penalty increases quadratically.
 
     Args:
         env: Environment
@@ -250,36 +250,19 @@ def excess_tilt_penalty(
         asset_cfg: Asset configuration
 
     Returns:
-        Stability score: positive reward when upright, negative penalty when excessive tilt
+        Quadratic penalty for excess tilt (0 when within limit)
     """
-    # extract the used quantities
     asset: RigidObject = env.scene[asset_cfg.name]
-
-    # get orientation quaternion
     quat = asset.data.root_quat_w
 
-    # Define body z-axis vector (up direction in body frame) and world up vector
-    body_z_axis = torch.tensor([0.0, 0.0, 1.0], device=quat.device).unsqueeze(0).expand(quat.shape[0], -1)
-    world_up = torch.tensor([0.0, 0.0, 1.0], device=quat.device).unsqueeze(0).expand(quat.shape[0], -1)
+    # Calculate tilt: angle between body z-axis and world z-axis
+    body_z = torch.tensor([0.0, 0.0, 1.0], device=quat.device).unsqueeze(0).expand(quat.shape[0], -1)
+    body_z_world = math_utils.quat_rotate(quat, body_z)
+    tilt_angle = torch.acos(torch.clamp(body_z_world[:, 2], -1.0, 1.0))
 
-    # Rotate body z-axis to world frame
-    body_z_world = math_utils.quat_apply(quat, body_z_axis)
-
-    # Calculate dot product: range [-1, 1]
-    # 1 = perfectly aligned (upright), 0 = 90° tilt, -1 = upside down
-    dot_product = torch.sum(body_z_world * world_up, dim=-1)
-
-    # Convert dot product to tilt angle in radians
-    tilt_angle = torch.acos(dot_product)
-
-    # Convert max_tilt_degrees to radians
-    max_tilt_radians = torch.tensor(math.radians(max_tilt_degrees), device=tilt_angle.device)
-
-    # Calculate penalty for excessive tilt
-    # No penalty when tilt_angle <= max_tilt_radians
-    excess_tilt = torch.clamp(tilt_angle - max_tilt_radians, min=0.0)
-
-    # Penalty increases quadratically with excess tilt
+    # Quadratic penalty for excess tilt
+    max_tilt_rad = max_tilt_degrees * torch.pi / 180.0
+    excess_tilt = torch.clamp(tilt_angle - max_tilt_rad, min=0.0)
     penalty = excess_tilt * excess_tilt
 
     return penalty
@@ -331,12 +314,15 @@ def yaw_alignment_reward(
     current_yaw_vec = current_yaw_vec[:, :2]  # Return only x and y components
 
     # Calculate dot product as alignment measure
-    yaw_alignment = torch.sum(target_yaw_vec * current_yaw_vec, dim=-1)
+    yaw_alignment = torch.sum(target_yaw_vec * current_yaw_vec, dim=-1).clamp(-1.0, 1.0)
 
-    # square the value but keep the sign
-    squared_value = yaw_alignment * torch.abs(yaw_alignment)
+    # Use acos to convert dot product to angle error, then normalize to [-1, 1]
+    # acos shaping: d(reward)/d(dot) = 2/(π·√(1-dot²)) → ∞ as dot→1,
+    # providing much stronger gradient near zero yaw error compared to dot²
+    yaw_error_angle = torch.acos(yaw_alignment)  # [0, π]
+    reward = 1.0 - 2.0 * yaw_error_angle / math.pi  # [1, -1]: 1=aligned, -1=opposite
 
-    return squared_value
+    return reward
 
 
 def reach_target_yaw_combined_reward(

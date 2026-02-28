@@ -31,7 +31,6 @@ def root_lin_vel_b(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEnti
 def projected_gravity_b(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
     """Projected gravity vector in the body frame."""
     asset: RigidObject = env.scene[asset_cfg.name]
-    # Gravity vector in world frame
     projected_gravity_b = asset.data.projected_gravity_b
     log(env, ["gx", "gy", "gz"], projected_gravity_b)
     return projected_gravity_b

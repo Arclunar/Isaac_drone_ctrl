@@ -123,7 +123,7 @@ class C5LidarRateControllerConfig:
     """Maximum absolute commanded body rates in rad/s [roll, pitch, yaw].
     """
     
-    throttle_limits: tuple[float, float] = (0.0, 0.58)
+    throttle_limits: tuple[float, float] = (0.1, 0.9)
     """Throttle fraction limits applied after action mapping [min, max].
     """
     

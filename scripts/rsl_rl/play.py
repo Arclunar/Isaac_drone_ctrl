@@ -46,8 +46,10 @@ simulation_app = app_launcher.app
 
 import gymnasium as gym
 import os
+import re
 import time
 import torch
+from pathlib import Path
 
 from rsl_rl.runners import OnPolicyRunner
 
@@ -63,6 +65,39 @@ from isaaclab_tasks.utils import get_checkpoint_path, parse_env_cfg
 
 # PLACEHOLDER: Extension template (do not remove this comment)
 import tasks
+
+
+def find_latest_checkpoint(base_dir: str = "logs/rsl_rl") -> str | None:
+    """Find the latest checkpoint from the last numbered experiment directory.
+
+    Searches logs/rsl_rl/ for the highest-numbered NNN_xxx directory,
+    then finds the latest run subfolder, and returns the last saved model.
+
+    Returns:
+        Path to the latest model_*.pt checkpoint, or None if not found.
+    """
+    base = Path(base_dir).resolve()
+    if not base.exists():
+        return None
+
+    # Find all numbered dirs (NNN_xxx pattern), pick the last one
+    numbered_dirs = []
+    for d in sorted(base.iterdir()):
+        if d.is_dir() and re.match(r'^\d{3}_', d.name):
+            numbered_dirs.append(d)
+
+    if not numbered_dirs:
+        return None
+
+    experiment_dir = numbered_dirs[-1]
+
+    # Find all model_*.pt files recursively, pick the latest by modification time
+    model_files = list(experiment_dir.rglob("model_*.pt"))
+    if not model_files:
+        return None
+
+    latest_model = max(model_files, key=lambda f: f.stat().st_mtime)
+    return str(latest_model)
 
 
 def main():
@@ -85,7 +120,14 @@ def main():
     elif args_cli.checkpoint:
         resume_path = retrieve_file_path(args_cli.checkpoint)
     else:
-        resume_path = get_checkpoint_path(log_root_path, agent_cfg.load_run, agent_cfg.load_checkpoint)
+        # Auto-detect: find latest checkpoint from last numbered experiment
+        auto_path = find_latest_checkpoint()
+        if auto_path:
+            resume_path = auto_path
+            print(f"[INFO] Auto-detected latest checkpoint: {resume_path}")
+        else:
+            # Fallback to original behavior
+            resume_path = get_checkpoint_path(log_root_path, agent_cfg.load_run, agent_cfg.load_checkpoint)
 
     log_dir = os.path.dirname(resume_path)
 

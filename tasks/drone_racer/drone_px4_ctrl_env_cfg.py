@@ -241,8 +241,8 @@ class RewardsCfg:
     away_from_target_penalty = RewTerm(
         func=mdp.flyaway_position_control,
         weight=-50.0,  # 增加远离目标惩罚
-        params={"distance": 10.0, 
-                "height_range": (-10.0, 10.0), 
+        params={"target_xy_dis_max": 10.0, 
+                "target_z_range": (-10.0, 10.0), 
                 "command_name": "position_command"
         }
     )
@@ -269,8 +269,8 @@ class TerminationsCfg:
 
     flyaway = DoneTerm(
         func=mdp.flyaway_position_control,
-        params={"distance": 12, 
-                "height_range": (-10.0, 12.0), 
+        params={"target_xy_dis_max": 12, 
+                "target_z_range": (-10.0, 12.0), 
                 "command_name": "position_command"
         }
     )

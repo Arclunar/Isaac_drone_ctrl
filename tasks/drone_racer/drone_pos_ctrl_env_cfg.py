@@ -26,7 +26,7 @@ from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg, ImuCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.noise import GaussianNoiseCfg, UniformNoiseCfg
-from isaaclab.envs.mdp.events import randomize_rigid_body_mass  # 域随机化官方实现
+from isaaclab.envs.mdp.events import randomize_rigid_body_mass
 
 from . import mdp
 from assets.five_in_drone import FIVE_IN_DRONE  # isort:skip
@@ -109,15 +109,15 @@ class ObservationsCfg:
             noise=GaussianNoiseCfg(mean=0.0, std=0.01)
         )
 
-        current_yaw_direction = ObsTerm(
-            func=mdp.current_yaw_direction_w,
-            noise=GaussianNoiseCfg(mean=0.0, std=0.01)
-        )
+        # current_yaw_direction = ObsTerm(
+        #     func=mdp.current_yaw_direction_w,
+        #     noise=GaussianNoiseCfg(mean=0.0, std=0.01)
+        # )
 
-        target_yaw_w = ObsTerm(
-            func=mdp.target_yaw_w,
-            params={"command_name": "position_command"},
-        )
+        # target_yaw_w = ObsTerm(
+        #     func=mdp.target_yaw_w,
+        #     params={"command_name": "position_command"},
+        # )
 
         last_actions = ObsTerm(func=mdp.last_action)
         # attitude = ObsTerm(func=mdp.root_quat_w)
@@ -138,12 +138,12 @@ class ObservationsCfg:
             params={"command_name": "position_command"}
         )
 
-        current_yaw_direction = ObsTerm(func=mdp.current_yaw_direction_w)
+        # current_yaw_direction = ObsTerm(func=mdp.current_yaw_direction_w)
 
-        target_yaw_w = ObsTerm(
-            func=mdp.target_yaw_w,
-            params={"command_name": "position_command"}
-        )
+        # target_yaw_w = ObsTerm(
+        #     func=mdp.target_yaw_w,
+        #     params={"command_name": "position_command"}
+        # )
 
         last_actions = ObsTerm(func=mdp.last_action)
 
@@ -167,7 +167,7 @@ class ObservationsCfg_PLAY(ObservationsCfg):
         """Policy observations without noise for clean testing."""
         
         def __post_init__(self) -> None:
-            self.enable_corruption = False  # 禁用噪声（唯一的差异）
+            self.enable_corruption = True  
             self.concatenate_terms = True
 
     # CriticCfg 自动继承，不需要任何修改
@@ -189,12 +189,18 @@ class EventCfg:
                 "yaw": (-3.14, 3.14),
             },
             "velocity_range": {
-                "x": (-2.0, 2.0),
-                "y": (-2.0, 2.0),
-                "z": (-1.0, 1.0),
-                "roll": (0.0, 0.0),
-                "pitch": (0.0, 0.0),
-                "yaw": (0.0, 0.0),
+                # "x": (-2.0, 2.0),
+                # "y": (-2.0, 2.0),
+                # "z": (-1.0, 1.0),
+                "x": (-0.0, 0.0),
+                "y": (-0.0, 0.0),
+                "z": (-0.0, 0.0),
+                "roll": (-0.0, 0.0),
+                "pitch": (-0.0, 0.0),
+                "yaw": (-0.0, 0.0),
+                # "roll": (-2.0, 2.0),
+                # "pitch": (-2.0, 2.0),
+                # "yaw": (-0.5, 0.5),
             },
         },
     )
@@ -217,7 +223,7 @@ class EventCfg:
         params={
             "asset_cfg_name": "robot",
             "body_name": "body",
-            "mass_scale_range": (0.95, 1.05),  # ±5% 质量和惯量随机化
+            "mass_scale_range": (0.95, 1.05), 
             "physics_config": C5_LIDAR_CONFIG, 
         },
     )
@@ -303,7 +309,7 @@ class RewardsCfg:
     ang_vel_b_l2 = RewTerm(func=mdp.ang_vel_b_l2, weight=-0.1)
 
     # Action变化率惩罚：鼓励平滑的控制
-    action_rate_l2_clamped = RewTerm(func=mdp.action_rate_l2_clamped, weight=-1.0)
+    action_rate_l2_clamped = RewTerm(func=mdp.action_rate_l2_clamped, weight=-0.5)
 
     # Action限制惩罚：惩罚超出 [-1, 1] 范围的action
     # 已禁用：改用 tanh 激活函数在 action 层自然地将输出限制在 [-1, 1]
@@ -317,18 +323,18 @@ class RewardsCfg:
     # away_from_target_penalty = RewTerm(
     #     func=mdp.flyaway_position_control,
     #     weight=-5.0,  # 增加远离目标惩罚
-    #     params={"distance": 10.0, 
-    #             "height_range": (-10.0, 10.0), 
+    #     params={"target_xy_dis_max": 10.0, 
+    #             "target_z_range": (-10.0, 10.0), 
     #             "command_name": "position_command"
     #     }
     # )
 
     # 单独的yaw对齐奖励
-    yaw_alignment_reward = RewTerm(
-        func=mdp.yaw_alignment_reward,
-        weight=1.0,  
-        params={"command_name": "position_command"}
-    )
+    # yaw_alignment_reward = RewTerm(
+    #     func=mdp.yaw_alignment_reward,
+    #     weight=2.0,  
+    #     params={"command_name": "position_command"}
+    # )
 
     # 改进的到达目标奖励与yaw奖励相乘
     # reach_target_yaw_combined = RewTerm(
@@ -349,9 +355,23 @@ class RewardsCfg:
         weight=10.0,
         params={
             "command_name": "position_command",
-            "tolerance": 10.0,  # 距离归一化因子（米）
+            "tolerance": 5.0,  # 距离归一化因子（米）
             "exponential_scale": 3.0,  # 指数增长速度
         }
+    )
+
+    # 过度倾斜软惩罚：超过35°后二次递增惩罚，提供连续梯度信号
+    pen_excess_tilt = RewTerm(
+        func=mdp.pen_excess_tilt,
+        weight=-2.0,
+        params={"max_tilt_degrees": 35.0}
+    )
+
+    # 硬终止惩罚：倾角超过60°时给一次性大惩罚（配合ter_excess_tilt终止条件）
+    pen_ter_excess_tilt = RewTerm(
+        func=mdp.ter_excess_tilt,
+        weight=-200.0,
+        params={"max_tilt_degrees": 60.0}
     )
 
 
@@ -363,10 +383,16 @@ class TerminationsCfg:
 
     flyaway = DoneTerm(
         func=mdp.flyaway_position_control,
-        params={"distance": 12, 
-                "height_range": (-10.0, 12.0), 
+        params={"target_xy_dis_max": 10, 
+                "target_z_range": (-10.0, 10.0), 
                 "command_name": "position_command"
         }
+    )
+
+    # 硬终止：倾角超过60°直接结束episode（安全兜底）
+    ter_excess_tilt = DoneTerm(
+        func=mdp.ter_excess_tilt,
+        params={"max_tilt_degrees": 60.0}
     )
 
     # collision = DoneTerm(
