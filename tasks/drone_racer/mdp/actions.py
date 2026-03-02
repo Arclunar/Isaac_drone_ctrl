@@ -180,6 +180,19 @@ class ControlAction(ActionTerm):
         self._previous_actions = torch.zeros_like(self._raw_actions)
         self._has_previous_action = False
 
+        # Action history buffer for L2F-style observation
+        self._action_history_length = getattr(self.cfg, 'action_history_length', 0)
+        if self._action_history_length > 0:
+            # Ring buffer: (num_envs, N_H, action_dim)
+            self._action_history_buf = torch.zeros(
+                self.num_envs, self._action_history_length, 4,
+                dtype=self._raw_actions.dtype, device=self.device
+            )
+            self._action_history_idx = 0  # Current write index in ring buffer
+        else:
+            self._action_history_buf = None
+            self._action_history_idx = 0
+
     """
     Properties.
     """
@@ -274,6 +287,19 @@ class ControlAction(ActionTerm):
         return self._has_previous_action
 
     @property
+    def action_history(self) -> torch.Tensor | None:
+        """Flattened action history (num_envs, N_H * action_dim).
+        
+        Returns the history in chronological order (oldest first).
+        Returns None if action_history_length == 0.
+        """
+        if self._action_history_buf is None:
+            return None
+        # Roll so oldest entry is first: indices [idx, idx+1, ..., N_H-1, 0, ..., idx-1]
+        ordered = torch.roll(self._action_history_buf, -self._action_history_idx, dims=1)
+        return ordered.reshape(self.num_envs, -1)
+
+    @property
     def has_debug_vis_implementation(self) -> bool:
         return False
 
@@ -321,6 +347,11 @@ class ControlAction(ActionTerm):
             self._has_previous_action = True
         
         self._clamped_actions[:] = clamped
+
+        # Update action history buffer
+        if self._action_history_buf is not None:
+            self._action_history_buf[:, self._action_history_idx, :] = clamped
+            self._action_history_idx = (self._action_history_idx + 1) % self._action_history_length
 
         # 根据控制模式处理动作
         if self._control_mode == "motor":
@@ -443,6 +474,10 @@ class ControlAction(ActionTerm):
         if len(env_ids) == self.num_envs:
             self._has_previous_action = False
 
+        # Reset action history buffer
+        if self._action_history_buf is not None:
+            self._action_history_buf[env_ids] = 0.0
+
         self._motor.reset(env_ids)
         self._robot.reset(env_ids)
         joint_pos = self._robot.data.default_joint_pos[env_ids]
@@ -514,6 +549,9 @@ class ControlActionCfg(ActionTermCfg):
     ang_vel_domain_randomization: bool = False
     """Enable domain randomization for ang_vel_dynamics parameters."""
     
+    action_history_length: int = 0
+    """Number of past actions to store for observation (L2F paper uses 32). 0 = disabled."""
+
     # The following parameters are automatically set from physics_config during initialization
     # They are defined here for type hinting and documentation purposes only
     arm_length: float = None  # type: ignore

@@ -497,3 +497,58 @@ def action_limit_penalty(env: ManagerBasedRLEnv, threshold: float = 1.0) -> torc
     
     # Return sum of squared excesses
     return torch.sum(torch.square(excess), dim=1)
+
+# ============= L2F Hover reward functions ============= #
+
+def l2f_pos_penalty(
+    env: ManagerBasedRLEnv,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """L2F position penalty: ||p||_2^2 relative to env_origin.
+
+    Returns:
+        Squared L2 norm of position relative to env_origin (num_envs,)
+    """
+    asset: RigidObject = env.scene[asset_cfg.name]
+    pos_relative = asset.data.root_pos_w - env.scene.env_origins
+    return torch.sum(torch.square(pos_relative), dim=1)
+
+
+def l2f_att_penalty(
+    env: ManagerBasedRLEnv,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """L2F attitude penalty: (1 - q_w^2).
+
+    Penalizes deviation from upright orientation. When q_w = ±1 (identity rotation),
+    penalty is 0. Maximum penalty of 1 when q_w = 0 (90° tilt).
+
+    Returns:
+        Attitude penalty (num_envs,)
+    """
+    asset: RigidObject = env.scene[asset_cfg.name]
+    quat = asset.data.root_quat_w  # (num_envs, 4) with (w, x, y, z) convention
+    q_w = quat[:, 0]  # scalar component
+    return 1.0 - q_w * q_w
+
+
+def l2f_vel_penalty(
+    env: ManagerBasedRLEnv,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """L2F linear velocity penalty: ||v||_2^2 in world frame.
+
+    Returns:
+        Squared L2 norm of linear velocity (num_envs,)
+    """
+    asset: RigidObject = env.scene[asset_cfg.name]
+    return torch.sum(torch.square(asset.data.root_lin_vel_w), dim=1)
+
+
+def l2f_survival(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """L2F survival reward: constant +1 per step (scaled by weight in RewardsCfg).
+
+    Returns:
+        Ones tensor (num_envs,)
+    """
+    return torch.ones(env.num_envs, device=env.device)

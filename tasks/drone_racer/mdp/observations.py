@@ -477,3 +477,75 @@ def current_yaw_direction_w(
 
     return yaw_direction[:, :2]  # Return only x and y components
 
+
+# ============= L2F Hover observations ============= #
+
+def root_pos_relative_w(
+    env: ManagerBasedRLEnv,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Asset root position relative to env_origin in world frame.
+
+    This gives position relative to the environment origin (i.e., the "zero" target
+    for the L2F hover task).
+
+    Returns:
+        Position relative to env_origin (num_envs, 3)
+    """
+    asset: RigidObject = env.scene[asset_cfg.name]
+    pos_relative = asset.data.root_pos_w - env.scene.env_origins
+    log(env, ["rel_px", "rel_py", "rel_pz"], pos_relative)
+    return pos_relative
+
+
+def root_lin_vel_w(
+    env: ManagerBasedRLEnv,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Asset root linear velocity in world frame.
+
+    Returns:
+        Linear velocity in world frame (num_envs, 3)
+    """
+    asset: RigidObject = env.scene[asset_cfg.name]
+    lin_vel = asset.data.root_lin_vel_w
+    log(env, ["vx_w", "vy_w", "vz_w"], lin_vel)
+    return lin_vel
+
+
+def action_history(
+    env: ManagerBasedRLEnv,
+) -> torch.Tensor:
+    """Past N_H actions flattened as a single observation vector.
+
+    Retrieves the action history buffer from the first action term in the action manager.
+    The buffer stores the last N_H clamped actions in chronological order (oldest first).
+
+    Returns:
+        Flattened action history (num_envs, N_H * action_dim)
+    """
+    action_term_names = list(env.action_manager._terms.keys())
+    if not action_term_names:
+        raise RuntimeError("No action terms found in action manager.")
+    action_term = env.action_manager._terms[action_term_names[0]]
+    history = action_term.action_history
+    if history is None:
+        raise RuntimeError(
+            "Action history not available. Set action_history_length > 0 in ControlActionCfg."
+        )
+    return history
+
+
+def motor_omega_real_obs(
+    env: ManagerBasedRLEnv,
+) -> torch.Tensor:
+    """Actual motor angular velocities after motor model (privileged info for critic).
+
+    Returns:
+        Motor angular velocities (num_envs, 4)
+    """
+    action_term_names = list(env.action_manager._terms.keys())
+    if not action_term_names:
+        raise RuntimeError("No action terms found in action manager.")
+    action_term = env.action_manager._terms[action_term_names[0]]
+    return action_term.motor_omega_real

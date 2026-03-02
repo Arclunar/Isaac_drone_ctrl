@@ -242,6 +242,87 @@ def randomize_drone_mass_inertia(
               f"{inertias[0, body_idx, 4]:.6f}, {inertias[0, body_idx, 8]:.6f}] kg·m²")
 
 
+# ============= L2F Motor Delay Randomization ============= #
+
+def randomize_motor_delay_l2f(
+    env: ManagerBasedEnv,
+    env_ids: torch.Tensor | None,
+    asset_cfg_name: str = "robot",
+    tau_up_scale_range: tuple[float, float] = (0.8, 1.2),
+    tau_down_scale_range: tuple[float, float] = (0.8, 1.2),
+    physics_config=None,
+):
+    """Randomize motor time constants (tau_up, tau_down) for domain randomization.
+
+    Scales the nominal motor time constants by a uniform random factor per-environment.
+    Modifies the Motor object's tau_up and tau_down tensors directly.
+
+    Args:
+        env: The environment instance
+        env_ids: Environment IDs to randomize (None = all envs)
+        asset_cfg_name: Name of the asset (default: "robot")
+        tau_up_scale_range: Scale range for motor spin-up time constant
+        tau_down_scale_range: Scale range for motor spin-down time constant
+        physics_config: Physics config with nominal motor_tau_up and motor_tau_down
+    """
+    if physics_config is None:
+        from ..config.c5_lidar_config import C5_LIDAR_CONFIG
+        physics_config = C5_LIDAR_CONFIG
+
+    # Get the action term to access the motor model
+    action_term_names = list(env.action_manager._terms.keys())
+    if not action_term_names:
+        return
+    action_term = env.action_manager._terms[action_term_names[0]]
+    motor = action_term._motor
+
+    if not motor.use:
+        return
+
+    # Resolve env_ids
+    if env_ids is None:
+        env_ids = torch.arange(env.scene.num_envs, device=motor.device)
+    else:
+        env_ids = env_ids.to(motor.device)
+
+    num_ids = len(env_ids)
+    num_motors = motor.num_motors
+
+    # Sample random scales
+    tau_up_min, tau_up_max = tau_up_scale_range
+    tau_down_min, tau_down_max = tau_down_scale_range
+
+    tau_up_scales = (
+        torch.rand(num_ids, num_motors, device=motor.device)
+        * (tau_up_max - tau_up_min)
+        + tau_up_min
+    )
+    tau_down_scales = (
+        torch.rand(num_ids, num_motors, device=motor.device)
+        * (tau_down_max - tau_down_min)
+        + tau_down_min
+    )
+
+    # Apply to motor
+    nominal_tau_up = physics_config.motor_tau_up
+    nominal_tau_down = physics_config.motor_tau_down
+
+    # Make tau_up/tau_down writable if they are expanded views
+    if not motor.tau_up.is_contiguous() or motor.tau_up.stride(0) == 0:
+        motor.tau_up = motor.tau_up.clone()
+    if not motor.tau_down.is_contiguous() or motor.tau_down.stride(0) == 0:
+        motor.tau_down = motor.tau_down.clone()
+
+    motor.tau_up[env_ids] = nominal_tau_up * tau_up_scales
+    motor.tau_down[env_ids] = nominal_tau_down * tau_down_scales
+
+    if 0 in env_ids:
+        print(
+            f"[Motor Delay Randomization] tau_up[0]={motor.tau_up[0, 0]:.5f}s, "
+            f"tau_down[0]={motor.tau_down[0, 0]:.5f}s"
+        )
+
+
 # 导入域随机化函数
 try:
     from .domain_randomization_events import (

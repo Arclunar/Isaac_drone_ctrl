@@ -73,3 +73,25 @@ gym.register(
         "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_px4_ctrl_cfg:DronePX4CtrlPPORunnerCfg",
     },
 )
+
+# ======================== L2F Hover ======================== #
+
+gym.register(
+    id="Isaac-L2F-Hover-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.l2f_env_cfg:L2FHoverEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_l2f_cfg:L2FHoverPPORunnerCfg",
+    },
+)
+
+gym.register(
+    id="Isaac-L2F-Hover-Play-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.l2f_env_cfg:L2FHoverEnvCfg_PLAY",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_l2f_cfg:L2FHoverPPORunnerCfg",
+    },
+)

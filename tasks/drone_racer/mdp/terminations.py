@@ -264,3 +264,26 @@ def position_yaw_control_success(
     success = (pos_condition & yaw_condition & vel_condition & time_condition)
 
     return success
+
+
+# ============= L2F Hover termination functions ============= #
+
+def l2f_flyaway(
+    env: ManagerBasedRLEnv,
+    max_distance: float = 0.6,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """L2F flyaway termination: terminate when distance from env_origin exceeds threshold.
+
+    Args:
+        env: Environment
+        max_distance: Maximum allowed distance from env_origin (meters)
+        asset_cfg: Asset configuration
+
+    Returns:
+        True when distance exceeds max_distance
+    """
+    asset: RigidObject = env.scene[asset_cfg.name]
+    pos_relative = asset.data.root_pos_w - env.scene.env_origins
+    distance = torch.norm(pos_relative, dim=1)
+    return distance > max_distance
